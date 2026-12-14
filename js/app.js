@@ -862,8 +862,18 @@ function renderBom() {
   let html = '';
   const pipeRows = (pipes) => pipes.map((p) => `<tr><td>Труба Ø${p.d}: по стенам</td><td class="n">${fmtM(p.horiz)} м</td></tr>`
     + `<tr><td>вертикальные отводы</td><td class="n">${fmtM(p.vert)} м</td></tr>`
-    + `<tr><td><b>Ø${p.d} итого с запасом ${project.settings.reservePercent}%</b></td><td class="n"><b>${fmtM(p.withReserve)} м</b></td></tr>`).join('');
-  const cuts = (pipes) => pipes.map((p) => `<div class="cuts">Отрезки Ø${p.d}, мм: ${p.cuts.join(', ')}</div>`).join('');
+    + `<tr><td>Ø${p.d} итого с запасом ${project.settings.reservePercent}%</td><td class="n">${fmtM(p.withReserve)} м</td></tr>`
+    + (p.cutting ? `<tr><td><b>Труба Ø${p.d} по ${fmtM(p.cutting.stock)} м — по раскрою</b></td>`
+      + `<td class="n"><b>${p.cutting.count} шт</b></td></tr>` : '')).join('');
+  // раскрой: что из какой трубы резать
+  const cuts = (pipes) => pipes.map((p) => {
+    if (!p.cutting) return `<div class="cuts">Отрезки Ø${p.d}, мм: ${p.cuts.join(', ')}</div>`;
+    const c = p.cutting;
+    const rows = c.bars.map((b, i) => `<li>${b.whole ? `${b.pieces[0]} — целая (на стык)` : b.pieces.join(' + ')}`
+      + `${b.rest ? ` <span class="rest">ост. ${b.rest}</span>` : ''}</li>`).join('');
+    return `<details class="cuts"><summary>Раскрой Ø${p.d}: ${c.count} × ${c.stock} мм, отходы ${fmtM(c.waste)} м `
+      + `(${Math.round(c.waste / (c.count * c.stock) * 100)}%)${c.joints ? `, стыков ${c.joints}` : ''}</summary><ol>${rows}</ol></details>`;
+  }).join('');
   // водоснабжение — трубы и фитинги одной суммой, без деления на ХВС и ГВС
   const water = plan.waterPipes;
   if (water.length || plan.waterFittings.length) {

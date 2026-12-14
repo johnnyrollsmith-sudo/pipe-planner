@@ -540,7 +540,7 @@ export function computePlan(project) {
   }
   const bom = buildBom(project, systems);
   const water = bom.filter((b) => b.sys === 'cold' || b.sys === 'hot');
-  return { graph, systems, warnings, bom, waterPipes: mergePipes(water), waterFittings: mergeCounts(water.map((b) => b.fittings)) };
+  return { graph, systems, warnings, bom, waterPipes: mergePipes(water, stockLength(project.settings, 'cold')), waterFittings: mergeCounts(water.map((b) => b.fittings)) };
 }
 
 function countBy(items) {
@@ -556,15 +556,47 @@ export function mergeCounts(lists) {
   return [...m.entries()].sort((a, b) => b[1] - a[1]);
 }
 
+/**
+ * Раскрой: из каких труб (хлыстов) длиной stock нарезать отрезки cuts (мм).
+ * Отрезок длиннее хлыста набирается из целых хлыстов и остатка, стыки — соединительными муфтами.
+ * Остатки раскладываются «лучший подходящий по убыванию» (best fit decreasing): каждый отрезок
+ * кладём в тот начатый хлыст, где после него останется меньше всего.
+ * Возвращает { stock, bars: [{ pieces: [мм], rest }], count, joints, used, waste }.
+ */
+export function cutPlan(cuts, stock) {
+  stock = Math.round(+stock);
+  if (!(stock > 0)) return null;
+  const bars = [], pieces = [];
+  let joints = 0;
+  for (const c0 of cuts) {
+    let c = Math.round(c0);
+    if (c <= 0) continue;
+    while (c > stock) { bars.push({ pieces: [stock], rest: 0, whole: true }); c -= stock; joints++; }
+    pieces.push(c);
+  }
+  for (const c of pieces.sort((a, b) => b - a)) {
+    let best = null;
+    for (const b of bars) if (!b.whole && b.rest >= c && (!best || b.rest < best.rest)) best = b;
+    if (!best) { best = { pieces: [], rest: stock }; bars.push(best); }
+    best.pieces.push(c); best.rest -= c;
+  }
+  const used = cuts.reduce((s, c) => s + Math.max(0, Math.round(c)), 0);
+  return { stock, bars, count: bars.length, joints, used, waste: bars.length * stock - used };
+}
+
+/** Длина хлыста трубы для системы, мм (0 — раскрой не считаем). */
+export const stockLength = (settings, sys) => +(sys === 'sewer' ? settings.sewerPipeLength : settings.waterPipeLength) || 0;
+
 /** Трубы нескольких систем одной суммой по диаметрам (ХВС + ГВС — одна и та же труба). */
-export function mergePipes(entries) {
+export function mergePipes(entries, stock = 0) {
   const byD = new Map();
   for (const p of entries.flatMap((b) => b.pipes)) {
     const m = byD.get(p.d) || { d: p.d, horiz: 0, vert: 0, total: 0, withReserve: 0, cuts: [] };
     m.horiz += p.horiz; m.vert += p.vert; m.total += p.total; m.withReserve += p.withReserve; m.cuts.push(...p.cuts);
     byD.set(p.d, m);
   }
-  return [...byD.values()].sort((a, b) => b.d - a.d).map((m) => ({ ...m, cuts: m.cuts.sort((a, b) => b - a) }));
+  return [...byD.values()].sort((a, b) => b.d - a.d)
+    .map((m) => ({ ...m, cuts: m.cuts.sort((a, b) => b - a), cutting: cutPlan(m.cuts, stock) }));
 }
 
 export function buildBom(project, systems) {
@@ -577,9 +609,13 @@ export function buildBom(project, systems) {
     };
     for (const run of r.runs) { const p = get(run.d); p.horiz += run.len; p.cuts.push(Math.round(run.len)); }
     for (const v of r.verticals) { const p = get(v.d); p.vert += v.len; p.cuts.push(Math.round(v.len)); }
+    const stock = stockLength(project.settings, r.sys);
     const pipes = [...byD.values()].sort((a, b) => b.d - a.d).map((p) => ({
       ...p, total: p.horiz + p.vert, withReserve: (p.horiz + p.vert) * reserve, cuts: p.cuts.sort((a, b) => b - a),
+      cutting: cutPlan(p.cuts, stock),
     }));
+    // отрезки длиннее трубы стыкуются из нескольких — на каждый стык соединительная муфта
+    const joints = pipes.flatMap((p) => Array(p.cutting?.joints || 0).fill(`Муфта соединительная (стык труб) Ø${p.d}`));
     return {
       sys: r.sys,
       diameter: r.diameter,
@@ -587,6 +623,7 @@ export function buildBom(project, systems) {
       fittings: countBy([
         ...r.fittings.flatMap((f) => [...Array(f.qty || 1).fill(f.name), ...f.reducers, ...(f.extras || [])]),
         ...r.endFittings.map((f) => f.name),
+        ...joints,
       ]),
     };
   });

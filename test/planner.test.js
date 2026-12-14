@@ -471,3 +471,25 @@ test('внешние размерные цепочки (демо)', async () => 
   assert.deepEqual(seg('right'), [200, 3800, 200]);
   assert.deepEqual(oc.box, { minX: -100, maxX: 6100, minY: -100, maxY: 4100 });
 });
+
+test('раскрой труб: хлысты 2500, длинные отрезки — со стыками', async () => {
+  const { cutPlan } = await import('../js/planner.js');
+  const c = cutPlan([3240, 1200, 1000, 1000, 800, 700, 300], 2500);
+  // 3240 = 2500 + 740; дальше 1200+1000+300, 1000+800+700? → 2500 ровно
+  assert.equal(c.joints, 1);
+  assert.equal(c.used, 8240);
+  for (const b of c.bars) assert.ok(b.pieces.reduce((s, x) => s + x, 0) + b.rest === 2500 && b.rest >= 0);
+  const all = c.bars.flatMap((b) => b.pieces).sort((a, b) => b - a);
+  assert.deepEqual(all, [2500, 1200, 1000, 1000, 800, 740, 700, 300]);
+  assert.equal(c.count, 4);                                  // нижняя граница ⌈8240/2500⌉ = 4
+  assert.equal(c.waste, 4 * 2500 - 8240);
+  assert.equal(cutPlan([100], 0), null);
+
+  const plan = computePlan(demoProject());
+  const w = plan.waterPipes.find((p) => p.d === 20);
+  assert.equal(w.cutting.stock, 2500);
+  assert.ok(w.cutting.count >= Math.ceil(w.cutting.used / 2500));
+  // стыки длинных отрезков попали в фитинги
+  const j = plan.waterFittings.find(([n]) => n === 'Муфта соединительная (стык труб) Ø20');
+  assert.equal(j?.[1], w.cutting.joints);
+});

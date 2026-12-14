@@ -36,6 +36,8 @@ export const DEFAULT_SETTINGS = {
   gridStep: 50,
   wallThickness: 120,
   reservePercent: 10,     // запас на трубы, %
+  waterPipeLength: 2500,  // длина продаваемой трубы водоснабжения (хлыста) для раскроя, мм; 0 — не считать
+  sewerPipeLength: 2500,  // то же для канализации
   showLengths: true,
   showHeights: true,
   showWallNumbers: true,
