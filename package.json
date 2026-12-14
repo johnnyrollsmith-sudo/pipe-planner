@@ -1,0 +1,11 @@
+{
+  "name": "flat-planner",
+  "version": "0.1.0",
+  "description": "Планировщик разводки водоснабжения и канализации в квартире",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node serve.js",
+    "test": "node --test test/*.test.js"
+  }
+}

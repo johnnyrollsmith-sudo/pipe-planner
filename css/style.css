@@ -1,0 +1,71 @@
+:root {
+  --cold: #1e88e5; --hot: #e53935; --sewer: #795548;
+  --bg: #f6f7f9; --line: #d5dbe1; --text: #1f2933; --muted: #6b7785; --accent: #2563eb;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; background: var(--bg); }
+
+.toolbar { display: flex; flex-wrap: wrap; gap: 12px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: #fff; }
+.toolbar .group { display: flex; gap: 4px; align-items: center; }
+button, select { font: inherit; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+button:hover { background: #eef2f7; }
+button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.c-cold:not(.active) { color: var(--cold); }
+button.c-hot:not(.active) { color: var(--hot); }
+button.c-sewer:not(.active) { color: var(--sewer); }
+button.danger { color: #b91c1c; }
+
+main { flex: 1; display: flex; min-height: 0; }
+#stage { flex: 1; position: relative; overflow: hidden; background: #fff; }
+#canvas { width: 100%; height: 100%; display: block; user-select: none; }
+#elev { position: absolute; inset: 0; overflow: auto; padding: 12px 16px; background: #fff; }
+#elev .card { margin-bottom: 18px; border: 1px solid transparent; border-radius: 8px; padding: 6px; }
+#elev .card.sel { border-color: var(--accent); }
+#elev .card header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+#elev .card h3 { margin: 0; font-size: 14px; cursor: pointer; }
+#elev .card svg { display: block; }
+#elev .legend { color: var(--muted); margin: 0 0 10px; }
+#stage.elev-mode #status, #stage.elev-mode #canvas { display: none; }
+#status { position: absolute; left: 8px; bottom: 6px; color: var(--muted); background: #fffc; padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+#hint { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); background: #1f2933e6; color: #fff; padding: 4px 10px; border-radius: 6px; pointer-events: none; opacity: 0; transition: opacity .2s; }
+#hint.show { opacity: 1; }
+
+#side { width: 340px; overflow-y: auto; border-left: 1px solid var(--line); background: #fff; }
+#side details { border-bottom: 1px solid var(--line); }
+#side summary { padding: 8px 10px; font-weight: 600; cursor: pointer; background: #fafbfc; }
+.panel { padding: 8px 10px; }
+.form label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 3px 0; }
+.form input[type=number], .form input[type=text], .form select { width: 120px; font: inherit; padding: 2px 5px; border: 1px solid var(--line); border-radius: 4px; }
+.form .checks { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; }
+.form .checks label { margin: 0; justify-content: flex-start; gap: 4px; }
+.form button { margin: 3px 0; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.muted { color: var(--muted); }
+
+#warnings .warn { background: #fff4e5; border-left: 3px solid #f59e0b; padding: 4px 6px; margin-bottom: 4px; border-radius: 3px; }
+#bom h4 { margin: 10px 0 4px; display: flex; align-items: center; gap: 6px; }
+#bom h4 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+#bom table { width: 100%; border-collapse: collapse; }
+#bom td { padding: 2px 4px; border-bottom: 1px solid #eef1f4; vertical-align: top; }
+#bom td.n { text-align: right; white-space: nowrap; }
+#bom .cuts { color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+/* SVG */
+.wall { stroke: #5b6672; stroke-linecap: square; }
+.wall.nopipes { stroke: #b8c0c8; stroke-dasharray: 60 40; }
+.wall.sel { stroke: var(--accent); }
+.pipe { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.lbl { font-family: system-ui, sans-serif; paint-order: stroke; stroke: #fff; stroke-linejoin: round; }
+.pt { cursor: pointer; }
+.pt.sel circle, .pt.sel rect { stroke: var(--accent) !important; }
+
+@media print {
+  .toolbar, #side, #status, #hint { display: none !important; }
+  #stage { height: auto; overflow: visible; }
+  #elev { position: static; overflow: visible; }
+  #elev .card { break-inside: avoid; border: none; }
+  #elev .card header button { display: none; }
+}

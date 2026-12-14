@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Планировщик разводки воды и канализации</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="toolbar">
+    <div class="group" id="tools">
+      <button data-tool="select" title="Выбор и перемещение (V)">↖ Выбор</button>
+      <button data-tool="wall" title="Стены: клик — точка, Esc/правый клик — закончить, Shift — любой угол (W)">▭ Стены</button>
+      <button data-tool="source-cold" class="c-cold" title="Ввод холодной воды">● Ввод ХВС</button>
+      <button data-tool="source-hot" class="c-hot" title="Ввод горячей воды">● Ввод ГВС</button>
+      <button data-tool="outlet" class="c-sewer" title="Выпуск в стояк канализации">◉ Стояк КАН</button>
+      <button data-tool="collector" title="Коллектор ХВС/ГВС: к каждому прибору отдельная труба">▤ Коллектор</button>
+      <button data-tool="fixture" title="Точка разбора (прибор)">⊕ Прибор</button>
+      <select id="fixturePreset" title="Тип прибора"></select>
+      <button data-tool="route" title="Ручная трасса: кликами от узла к узлу вдоль стен (R)">✎ Трасса</button>
+      <button data-tool="block" title="Запрет: участок стены, где трубу вести нельзя (B)">⊘ Запрет</button>
+      <select id="routeSys" title="Система для ручной правки">
+        <option value="cold">ХВС</option><option value="hot">ГВС</option><option value="sewer">КАН</option>
+        <option value="all" title="Только для запрета">все</option>
+      </select>
+    </div>
+    <div class="group">
+      <button id="undo" title="Отменить (Ctrl+Z)">↶</button>
+      <button id="redo" title="Повторить (Ctrl+Y)">↷</button>
+      <button id="fit" title="Показать всё (F)">⤢</button>
+    </div>
+    <div class="group">
+      <button id="modePlan" class="active" title="План (P)">План</button>
+      <button id="modeElev" title="Развертка стен с трубами (E)">Развертка</button>
+    </div>
+    <div class="group">
+      <button id="new">Новый</button>
+      <button id="demo">Пример</button>
+      <button id="open">Открыть…</button>
+      <button id="save">Сохранить</button>
+      <button id="exportSvg">SVG</button>
+      <button id="print">Печать</button>
+      <input type="file" id="fileInput" accept=".json,application/json" hidden>
+      <input type="file" id="bgInput" accept="image/*" hidden>
+    </div>
+  </header>
+
+  <main>
+    <div id="stage">
+      <svg id="canvas" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <pattern id="gridMinor" width="100" height="100" patternUnits="userSpaceOnUse">
+            <path d="M100 0H0V100" fill="none" stroke="#e8ecf0" vector-effect="non-scaling-stroke"/>
+          </pattern>
+          <pattern id="gridMajor" width="1000" height="1000" patternUnits="userSpaceOnUse">
+            <rect width="1000" height="1000" fill="url(#gridMinor)"/>
+            <path d="M1000 0H0V1000" fill="none" stroke="#cfd6dd" vector-effect="non-scaling-stroke"/>
+          </pattern>
+        </defs>
+        <g id="world">
+          <rect x="-100000" y="-100000" width="200000" height="200000" fill="url(#gridMajor)"/>
+          <g id="lBackground"></g>
+          <g id="lWalls"></g>
+          <g id="lPipes"></g>
+          <g id="lFittings"></g>
+          <g id="lPoints"></g>
+          <g id="lLabels"></g>
+          <g id="lOverlay"></g>
+        </g>
+      </svg>
+      <div id="elev" hidden></div>
+      <div id="status"></div>
+      <div id="hint"></div>
+    </div>
+
+    <aside id="side">
+      <details open>
+        <summary>Свойства</summary>
+        <div id="props" class="panel"><p class="muted">Выберите стену или точку.</p></div>
+      </details>
+
+      <details open>
+        <summary>Параметры труб</summary>
+        <div class="panel form" id="settings">
+          <label>Ø водоснабжения, мм <input type="number" data-key="waterDiameter" min="10" step="1"></label>
+          <label title="Отдельные трубы от коллектора к приборам">Ø подводки от коллектора, мм <input type="number" data-key="branchDiameter" min="10" step="1"></label>
+          <label>Ø канализации, мм <input type="number" data-key="sewerDiameter" min="32" step="1"></label>
+          <label>Высота трассы ХВС, мм <input type="number" data-key="waterRouteHeight" step="10"></label>
+          <label>Высота трассы ГВС, мм <input type="number" data-key="hotRouteHeight" step="10"></label>
+          <label>Высота выпуска в стояк, мм <input type="number" data-key="sewerOutletHeight" step="10" title="Применяется к новым стоякам и кнопкой ниже"></label>
+          <div id="slopes" title="Уклон для каждого диаметра канализации в проекте"></div>
+          <label>Штраф за проход через стену, мм <input type="number" data-key="passPenalty" min="0" step="100" title="Чем больше, тем реже трасса проходит сквозь стены"></label>
+          <label>Штраф за поворот, мм <input type="number" data-key="turnPenalty" min="0" step="100" title="Чем больше, тем меньше уголков (трасса может стать длиннее)"></label>
+          <label>Запас труб, % <input type="number" data-key="reservePercent" min="0" step="5"></label>
+          <label>Толщина новых стен, мм <input type="number" data-key="wallThickness" min="20" step="10"></label>
+          <label>Шаг сетки, мм <input type="number" data-key="gridStep" min="1" step="10"></label>
+          <label title="0 — авто: до самого высокого выхода с запасом">Высота развертки, мм (0 — авто) <input type="number" data-key="ceilingHeight" min="0" step="100"></label>
+          <div class="checks">
+            <label><input type="checkbox" data-show="cold"> ХВС</label>
+            <label><input type="checkbox" data-show="hot"> ГВС</label>
+            <label><input type="checkbox" data-show="sewer"> КАН</label>
+            <label><input type="checkbox" data-key="showLengths"> длины</label>
+            <label><input type="checkbox" data-key="showHeights"> высоты</label>
+            <label><input type="checkbox" data-key="showWallNumbers"> номера стен</label>
+            <label><input type="checkbox" data-key="showDims"> размеры</label>
+          </div>
+          <button id="applyOutletHeight">Применить высоту ко всем стоякам</button>
+          <button id="clearRoutes" class="danger">Удалить все ручные правки трассы</button>
+        </div>
+      </details>
+
+      <details>
+        <summary>Подложка (план квартиры)</summary>
+        <div class="panel form">
+          <button id="bgLoad">Загрузить изображение…</button>
+          <label>Прозрачность <input type="range" id="bgOpacity" min="0.05" max="1" step="0.05"></label>
+          <button id="bgCalibrate" title="Кликните две точки на плане и введите реальное расстояние">Масштаб по 2 точкам</button>
+          <button id="bgMove" title="Перетащите подложку мышью">Сдвинуть подложку</button>
+          <button id="bgRemove">Убрать подложку</button>
+        </div>
+      </details>
+
+      <details open>
+        <summary>Спецификация</summary>
+        <div id="warnings" class="panel"></div>
+        <div id="bom" class="panel"></div>
+      </details>
+    </aside>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
