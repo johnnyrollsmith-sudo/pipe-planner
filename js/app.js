@@ -2,6 +2,7 @@ import { SYSTEMS, FIXTURE_PRESETS, slopeFor, sewerDiameters, uid, newProject, no
 import { computePlan } from './planner.js';
 import { renderScene, el, iconPos, manualRouteLine, laneFn } from './render.js';
 import { sidePoint } from './graph.js';
+import { buildScene } from './scene3d.js';
 import { elevationData, elevationSvg, elevationScale, elevationsExport, elevationHeight } from './elevation.js';
 import { projectOnSegment, wallA, wallB, wallLength, dist } from './geometry.js';
 
@@ -165,9 +166,9 @@ function fit() {
   render();
 }
 let hintTimer;
-function hint(text) {
+function hint(text, ms = 3500) {
   const h = $('#hint'); h.textContent = text; h.classList.add('show');
-  clearTimeout(hintTimer); hintTimer = setTimeout(() => h.classList.remove('show'), 3500);
+  clearTimeout(hintTimer); hintTimer = setTimeout(() => h.classList.remove('show'), ms);
 }
 
 // ---------- привязки ----------
@@ -998,6 +999,23 @@ $('#exportSvg').addEventListener('click', () => {
   download('разводка.svg', new XMLSerializer().serializeToString(clone), 'image/svg+xml');
 });
 $('#print').addEventListener('click', () => window.print());
+$('#fusion').addEventListener('click', async (ev) => {
+  if (!project.walls.length) return hint('Сначала нарисуйте стены.');
+  const b = ev.currentTarget;
+  b.disabled = true;
+  hint('Строю модель в Fusion 360…', 200000);
+  try {
+    const res = await fetch('/api/fusion', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildScene(project, plan)) });
+    const out = await res.json().catch(() => ({ error: 'Перезапустите сервер планировщика (npm start).' }));
+    if (!res.ok) throw Object.assign(new Error(out.error), { code: out.code });
+    hint(out.updated ? 'Модель в Fusion 360 обновлена.' : 'Модель построена в новом документе Fusion 360.', 6000);
+  } catch (e) {
+    hint(e.code === 'offline'
+      ? 'Нет связи с Fusion 360: запустите его и включите Preferences → General → API → «Fusion MCP Server».'
+      : `Fusion 360: ${e.message}`, 15000);
+  } finally { b.disabled = false; }
+});
 $('#undo').addEventListener('click', undo);
 $('#redo').addEventListener('click', redo);
 $('#fit').addEventListener('click', () => { if (mode === 'plan') fit(); });

@@ -16,6 +16,7 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 button.c-cold:not(.active) { color: var(--cold); }
 button.c-hot:not(.active) { color: var(--hot); }
 button.c-sewer:not(.active) { color: var(--sewer); }
+button:disabled { opacity: .55; cursor: progress; }
 button.danger { color: #b91c1c; }
 
 main { flex: 1; display: flex; min-height: 0; }

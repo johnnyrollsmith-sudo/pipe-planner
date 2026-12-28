@@ -67,7 +67,8 @@ export const uid = (p) => `${p}${Date.now().toString(36)}${(seq++).toString(36)}
 
 export function newProject() {
   // routes — ручная правка трассы: {id, kind:'manual'|'block', sys:'cold'|'hot'|'sewer'|'all', x1,y1,x2,y2}
-  return { version: 1, walls: [], points: [], routes: [], sections: [], settings: structuredClone(DEFAULT_SETTINGS), background: null };
+  // id — по нему Fusion 360 находит модель этого проекта, чтобы обновить её
+  return { version: 1, id: uid('prj'), walls: [], points: [], routes: [], sections: [], settings: structuredClone(DEFAULT_SETTINGS), background: null };
 }
 
 export function normalizeProject(p) {
