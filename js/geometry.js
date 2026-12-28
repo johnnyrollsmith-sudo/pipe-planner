@@ -53,7 +53,7 @@ export function wallDimensions(walls, minOverlap = 200) {
       if (!Lb) continue;
       if (Math.abs(ux * (wb.y2 - wb.y1) / Lb - uy * (wb.x2 - wb.x1) / Lb) > 1e-3) continue; // не параллельны
       const d = (wb.x1 - wa.x1) * nx + (wb.y1 - wa.y1) * ny;                    // между осями, со знаком
-      const clear = Math.abs(d) - (+wa.thickness || 0) / 2 - (+wb.thickness || 0) / 2;
+      const clear = Math.abs(d) - thick(wa) / 2 - thick(wb) / 2;
       if (clear < 50) continue;                                                // соосны или вплотную
       const t1 = (wb.x1 - wa.x1) * ux + (wb.y1 - wa.y1) * uy, t2 = (wb.x2 - wa.x1) * ux + (wb.y2 - wa.y1) * uy;
       const lo = Math.max(0, Math.min(t1, t2)), hi = Math.min(La, Math.max(t1, t2));
@@ -69,7 +69,7 @@ export function wallDimensions(walls, minOverlap = 200) {
           || (avoidDims && out.some((o) => segmentIntersection(P, Q, o.a, o.b)));
         if (blocked) continue;
         placed = true;
-        const s = Math.sign(d), ha = (+wa.thickness || 0) / 2, hb = (+wb.thickness || 0) / 2;
+        const s = Math.sign(d), ha = thick(wa) / 2, hb = thick(wb) / 2;
         out.push({
           a: { x: P.x + nx * s * ha, y: P.y + ny * s * ha }, b: { x: Q.x - nx * s * hb, y: Q.y - ny * s * hb },
           clear: Math.round(clear), wa: wa.id, wb: wb.id,
@@ -89,7 +89,7 @@ export function wallDimensions(walls, minOverlap = 200) {
 export function outerChains(walls) {
   const ws = walls.filter((w) => wallLength(w) > 0);
   if (!ws.length) return null;
-  const half = (w) => (+w.thickness || 0) / 2;
+  const half = (w) => thick(w) / 2;
   const vert = ws.filter((w) => Math.abs(w.x2 - w.x1) < 1), horiz = ws.filter((w) => Math.abs(w.y2 - w.y1) < 1);
   const box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
   for (const w of ws) {
@@ -109,3 +109,6 @@ export function outerChains(walls) {
   ].filter((s) => s.coords.length >= 2);
   return { box, sides };
 }
+
+/** Толщина стены; пустая или неположительная считается как 100 мм — одинаково в плане, на чертеже и в 3D. */
+export const thick = (w) => (+w.thickness > 0 ? +w.thickness : 100);

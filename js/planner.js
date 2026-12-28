@@ -266,7 +266,7 @@ function planTree(project, graph, sys, sources, targets, edits = NO_EDITS) {
     res.connections.push({ node: k, point: t.p, vertical, hp, h: t.h, d });
 
     let endName;
-    if (t.p.type === 'outlet') endName = 'Подключение к стояку (тройник стояка)';
+    if (t.p.type === 'outlet') endName = `Подключение к стояку (${incident.length > 1 ? 'крестовина' : 'тройник'} стояка)`;
     else if (t.p.type === 'collector') endName = 'Подключение коллектора к подаче (переходник)';
     else if (t.p.type === 'source') endName = 'Подключение к вводу (муфта комбинированная)';
     else if (sewer) endName = vertical ? 'Отвод 87° выхода к прибору' : 'Манжета подключения прибора';
@@ -278,6 +278,8 @@ function planTree(project, graph, sys, sources, targets, edits = NO_EDITS) {
   const isBreak = new Set();
   for (const k of res.nodes) {
     const node = graph.nodes.get(k);
+    // трубу принимает тройник стояка (он посчитан отдельно): своего фитинга в этом узле нет
+    if (termDirs.get(k)?.length === 1 && termDirs.get(k)[0].t.p.type === 'outlet') { isBreak.add(k); continue; }
     const dirs = [], labels = [], ports = [];
     for (const { to, edge } of tadj.get(k)) {
       const e = graph.edges.get(edge);
@@ -429,7 +431,6 @@ function addBranches(res, project, graph, sys, collectors, targets, edits) {
           kind: cl.kind, name: `${cl.name} Ø${d}`, reducers: [], note: `подводка к «${t.p.name}»`, strand });
       }
       if (i < edges.length && graph.edges.get(edges[i]).kind === 'pass') {
-        breaks.add(i); breaks.add(i + 1);
         const e = graph.edges.get(edges[i]);
         res.fittings.push({ node: nodes[i], other: nodes[i + 1], x: graph.nodes.get(nodes[i]).x, y: graph.nodes.get(nodes[i]).y,
           h: h0, kind: 'pass', name: `Гильза (проход через стену) Ø${d}`, reducers: [], note: `подводка к «${t.p.name}»`,

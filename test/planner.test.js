@@ -328,12 +328,11 @@ test('канализация: вертикаль → горизонталь дв
   assert.equal(end.name, 'Отвод 45° Ø50');
   assert.equal(end.qty, 2);
   const names = Object.fromEntries(plan.bom.find((b) => b.sys === 'sewer').fittings);
-  assert.equal(names['Отвод 45° Ø50'], 4);                       // 2 × 45° под прибором и 2 × 45° у стояка (горизонтальный поворот)
+  assert.equal(names['Отвод 45° Ø50'], 2);                       // 2 × 45° под прибором; в стояк — его же тройником
   assert.equal(names['Отвод 87° выхода к прибору Ø50'], 1);      // наверху подъёма, с горизонтали вниз: один 87°
   assert.ok(!Object.keys(names).some((n) => n.startsWith('Отвод 87° Ø')));
-  const turn = sewer.fittings.find((f) => f.x === 0);
-  assert.deepEqual([turn.name, turn.qty], ['Отвод 45° Ø50', 2]);
-  assert.match(turn.note, /горизонтальный поворот/);
+  assert.equal(sewer.fittings.find((f) => f.x === 0), undefined);
+  assert.equal(names['Подключение к стояку (тройник стояка) Ø50'], 1);
   assert.equal(plan.systems.cold.fittings.find((f) => f.x === 2000).name, 'Уголок 90° Ø20');
 });
 
@@ -350,7 +349,7 @@ test('канализация: вертикальный подвод в сере�
   assert.deepEqual(tees[0].extras, ['Отвод 45° Ø110']);           // отвод — по диаметру подвода унитаза
   const names = Object.fromEntries(plan.bom.find((b) => b.sys === 'sewer').fittings);
   assert.equal(names['Тройник 45° (косой) Ø110'], 1);
-  assert.equal(names['Отвод 45° Ø110'], 3);                       // 1 к косому тройнику + 2 на повороте у стояка
+  assert.equal(names['Отвод 45° Ø110'], 1);                       // к косому тройнику; у стояка поворота нет
   assert.equal(names['Переход 110→50'], 1);
   assert.ok(!Object.keys(names).some((n) => n.startsWith('Тройник 87°')));
 });

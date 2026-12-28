@@ -103,6 +103,30 @@ function htBody(c, arms, sc, name, bendT) {
  * Возвращает z — где у каждого плеча кончается фитинг (дно раструба или уступ гладкого конца) — и тела.
  */
 function sewerJoint(p, arms, sc, name) {
+  // изделие — по большему Ø; на плечо меньшего Ø ставится переход
+  const main = arms.length > 2 ? mainPair(arms) : null, max = Math.max(...arms.map((a) => a.d));
+  const turn = arms.length === 2 && dot3(arms[0].dir, arms[1].dir) > -0.99;
+  const thin = arms.map((a) => a.d < max && (turn || !!main?.includes(a)));
+  const j = sewerBody(p, arms.map((a, i) => (thin[i] ? { ...a, d: max, open: false } : a)), sc, name);
+  const z = [...j.z], bodies = [...j.bodies];
+  arms.forEach((a, i) => {
+    if (!thin[i]) return;
+    const l = htSize(max).l1 * sc, s = z[i] + l, t = htSize(a.d).l1 * sc, m = a.open ? openMouth(p, a.dir, s + 24 * sc, t, a.d) : null;
+    z[i] = s + 24 * sc;
+    bodies.push({ name: `Переход ${max}→${a.d}`, look: 'ht', cut: m?.cut || [], add: [
+      cone(p, a.dir, s - l, s, max / 2 - 0.3), cone(p, a.dir, s, s + 18 * sc, max / 2, a.d / 2), cone(p, a.dir, s + 18 * sc, z[i], a.d / 2),
+      ...(a.up ? socket(p, a.dir, z[i], t, a.d) : [cone(p, a.dir, z[i] - 1, z[i] + t, a.d / 2 - 0.3)])] }, ...(m ? [m.seal] : []));
+  });
+  return { z, bodies };
+}
+
+/** Соосная пара плеч — магистраль; первым идёт плечо вниз по течению. */
+function mainPair(arms) {
+  for (const strict of [true, false]) for (const a of arms) for (const b of arms) if (a !== b && dot3(a.dir, b.dir) < -0.99 && !(strict && a.up)) return [a, b];
+  return null;
+}
+
+function sewerBody(p, arms, sc, name) {
   const vert = (a) => Math.abs(a.dir.z) > 0.99, horiz = (a) => Math.abs(a.dir.z) < 0.15;
   const S = Math.SQRT1_2;
   const b45 = (d) => htSize(d).b45.map((v) => v * sc), l1 = (d) => htSize(d).l1 * sc;
@@ -135,9 +159,7 @@ function sewerJoint(p, arms, sc, name) {
     return { z: zs, bodies: htBody(p, arms.map((q, i) => ({ ...q, d: max, z: zs[i] })), sc, name, Math.min(z1, z2)) };
   }
   // тройники и крестовины: ищем магистраль
-  let main = null;
-  for (const a of arms) for (const b of arms) if (!main && a !== b && dot3(a.dir, b.dir) < -0.99 && !a.up) main = [a, b];
-  if (!main) for (const a of arms) for (const b of arms) if (!main && a !== b && dot3(a.dir, b.dir) < -0.99) main = [a, b];
+  const main = mainPair(arms);
   const rest = arms.filter((a) => !main?.includes(a));
   const m = main ? Math.max(main[0].d, main[1].d) : Math.max(...arms.map((a) => a.d));
   const br = Math.max(...rest.map((a) => a.d));
@@ -237,10 +259,19 @@ const FAMILY = {
 // внутренняя резьба: название, радиус отверстия, размер шестигранника под ключ
 const THREADS = [[20, '½″', 9.3, 29], [25, '¾″', 12.1, 36], [32, '1″', 15.2, 43], [40, '1¼″', 19.5, 52], [50, '1½″', 22.4, 58], [Infinity, '2″', 28.3, 72]];
 
-/** Муфта с внутренней резьбой на торце плеча. */
-function threadEnd(p, dir, s, d, F) {
-  const plastic = F === FAMILY.ppr, n = 16, b = s + (plastic ? 26 : 12);
+const threadLength = (F) => (F === FAMILY.ppr ? 26 : 12) + 16;
+
+/** Муфта с внутренней резьбой на торце плеча; face — до поверхности стены: резьба кончается ровно на ней. */
+function threadEnd(p, dir, s, d, F, face) {
   const [, size, bore, af] = THREADS.find(([max]) => d <= max), R = af / 2 + 3.5, D = F.R(d) * 2;
+  if (face && face < s + threadLength(F)) {
+    const r = Math.max(F.plate(d), bore + 3.5);
+    return [{ name: 'Вывод с резьбой', look: F.look, add: [cone(p, dir, 0, face - 4, r)], cut: [cone(p, dir, Math.min(4, face / 3), face + 1, bore)] },
+      { name: `Резьба ${size} внутренняя`, look: 'brass', add: [cone(p, dir, face - 6, face, bore + 3)], cut: [cone(p, dir, face - 7, face + 1, bore)] }];
+  }
+  const stub = face ? face - threadLength(F) - s : 0;
+  if (stub > 0.5) return [{ name: `Труба Ø${d}`, look: F === FAMILY.solder ? 'copper' : 'system', add: [cone(p, dir, s - 2, s + stub + 2, d / 2)] }, ...threadEnd(p, dir, s + stub, d, F)];
+  const plastic = F === FAMILY.ppr, n = 16, b = s + (plastic ? 26 : 12);
   return [
     { name: plastic ? 'Муфта комбинированная' : 'Муфта с внутренней резьбой', look: plastic ? 'ppr' : 'brass', cut: [cone(p, dir, b - (plastic ? 6 : 3), b + 1, bore)], add: plastic
       ? [cone(p, dir, s, s + 10, D / 2), cone(p, dir, s + 10, s + 15, D / 2, R), cone(p, dir, s + 15, b, R)]
@@ -251,8 +282,8 @@ function threadEnd(p, dir, s, d, F) {
 }
 
 /** Водорозетка: угольник с резьбой ½″ и пластиной с двумя ушками под саморезы. */
-function wallPlate(p, arm, n, F, L) {
-  const R = F.plate(arm.d), front = Math.max(20, R + 3), back = -R - 3, side = norm(cross(arm.dir, n)), plate = add(p, n, back + 2);
+function wallPlate(p, arm, n, F, L, face) {
+  const R = F.plate(arm.d), front = face ? face - 4 : Math.max(20, R + 3), back = -R - 3, side = norm(cross(arm.dir, n)), plate = add(p, n, back + 2);
   const wide = Math.max(25, R + 8), ears = [1, -1].map((k) => add(p, side, wide * k));
   return [
     { name: 'Водорозетка', look: F === FAMILY.ppr ? 'ppr' : 'brass', add: [
@@ -275,7 +306,7 @@ function waterJoint(p, arms, sc, name, F) {
   const max = Math.max(...arms.map((a) => a.d));
   if (open && pipes.length === 1 && Math.abs(dot3(pipes[0].dir, open.dir)) < 0.1 && Math.abs(pipes[0].dir.z) > 0.9) {
     const L = Math.max(F.length(max, arms), F.plate(max) + F.depth(max)) * sc;
-    return { z: arms.map((a) => (a.open ? 0 : L)), bodies: wallPlate(p, pipes[0], open.dir, F, L) };
+    return { z: arms.map((a) => (a.open ? 0 : L)), bodies: wallPlate(p, pipes[0], open.dir, F, L, open.face) };
   }
   if (arms.length === 1) { // заглушка
     const a = arms[0], R = F.R(max), t = F.depth(max);
@@ -283,8 +314,12 @@ function waterJoint(p, arms, sc, name, F) {
   }
   const L = F.length(max, arms) * sc;
   const z = arms.map((a) => L + (a.d < max ? F.reach(a.d) : 0));
-  const body = { name, look: F.look, cut: [], add: [...F.hub(p, arms, max, L), ...arms.flatMap((a) => F.arm(p, a, L, max, arms.length === 2 && !isStraight(arms)))] };
-  return { z, bodies: [body, ...arms.flatMap((a, i) => F.extra(p, a, z[i])), ...arms.flatMap((a, i) => (a.open ? threadEnd(p, a.dir, z[i], a.d, F) : []))] };
+  const threads = arms.map((a, i) => (a.open ? threadEnd(p, a.dir, z[i], a.d, F, a.face) : []));
+  // до поверхности стены ближе, чем длина муфты: резьба прямо в корпусе фитинга, как у водорозетки
+  const inBody = (a) => a.open && a.face && a.face < z[arms.indexOf(a)] + threadLength(F);
+  const full = arms.filter((a) => !inBody(a));
+  const body = { name, look: F.look, cut: [], add: [...F.hub(p, arms, max, L), ...full.flatMap((a) => F.arm(p, a, L, max, arms.length === 2 && !isStraight(arms)))] };
+  return { z, bodies: [body, ...full.flatMap((a) => F.extra(p, a, z[arms.indexOf(a)])), ...threads.flat()] };
 }
 
 /** Узел: kind — 'sewer' или вид соединения из FAMILY; sc < 1 — изделие не помещается и показано уменьшенным. */

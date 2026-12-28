@@ -9,7 +9,7 @@
 //    торец перегородки огибается. На другую сторону стены можно попасть только проходом сквозь
 //    стену (ребро 'pass', со штрафом). Внешняя сторона наружных стен (улица) для трасс закрыта.
 
-import { projectOnSegment, segmentIntersection, wallA, wallB, wallLength, nodeKey, dist } from './geometry.js';
+import { projectOnSegment, segmentIntersection, wallA, wallB, wallLength, nodeKey, dist, thick } from './geometry.js';
 
 /**
  * Базовый граф по осям стен. Входят все стены (они делят пространство на помещения);
@@ -77,7 +77,7 @@ export function buildGraph(walls, points, snapTol = 50) {
         continue;
       }
       const len = dist(nodes.get(ka), nodes.get(kb));
-      edges.set(id, { id, a: ka, b: kb, len, wallId: w.id, thickness: +w.thickness || 100, runnable: w.allowPipes !== false });
+      edges.set(id, { id, a: ka, b: kb, len, wallId: w.id, thickness: thick(w), runnable: w.allowPipes !== false });
       adj.get(ka).push({ to: kb, edge: id });
       adj.get(kb).push({ to: ka, edge: id });
     }

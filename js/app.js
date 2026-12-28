@@ -2,8 +2,8 @@ import { SYSTEMS, FIXTURE_PRESETS, slopeFor, sewerDiameters, uid, newProject, no
 import { computePlan } from './planner.js';
 import { renderScene, el, iconPos, manualRouteLine, laneFn } from './render.js';
 import { sidePoint } from './graph.js';
-import { MATERIALS, material, sizesOf, convertDiameter } from './materials.js';
-import { buildScene } from './scene3d.js';
+import { MATERIALS, material, sizesOf, sectionSizes, convertDiameter } from './materials.js';
+import { buildScene, resultText } from './scene3d.js';
 import { elevationData, elevationSvg, elevationScale, elevationsExport, elevationHeight } from './elevation.js';
 import { projectOnSegment, wallA, wallB, wallLength, dist } from './geometry.js';
 
@@ -393,7 +393,6 @@ function hitRoute(p) {
 }
 
 // ---------- участки труб (свой диаметр, у канализации — и уклон) ----------
-const DIAMETERS = { sewer: [32, 40, 50, 75, 90, 110, 125, 160], water: [16, 20, 25, 32, 40, 50, 63] };
 const sameSeg = (a, b) => (a.sys || 'sewer') === (b.sys || 'sewer')
   && ((a.x1 === b.x1 && a.y1 === b.y1 && a.x2 === b.x2 && a.y2 === b.y2)
   || (a.x1 === b.x2 && a.y1 === b.y2 && a.x2 === b.x1 && a.y2 === b.y1));
@@ -740,7 +739,7 @@ function renderProps() {
       w.x2 = Math.round(w.x1 + (w.x2 - w.x1) * v / L0); w.y2 = Math.round(w.y1 + (w.y2 - w.y1) * v / L0);
       followWalls(binds);
     }, 'number', { min: 1, step: 10 });
-    field(box, 'Толщина, мм', w.thickness, (v) => { w.thickness = v; }, 'number', { min: 10, step: 10 });
+    field(box, 'Толщина, мм', w.thickness, (v) => { if (v > 0) w.thickness = v; }, 'number', { min: 10, step: 10 });
     field(box, 'Можно вести трубы', w.allowPipes !== false, (v) => { w.allowPipes = v; }, 'checkbox');
     const row = document.createElement('div'); row.className = 'row'; box.append(row);
     button(row, 'Развертка стены', () => setMode('elev', w.id));
@@ -756,7 +755,7 @@ function renderProps() {
     const h = document.createElement('p');
     h.innerHTML = `<b>Участок: ${SYSTEMS[selection.sys].title.toLowerCase()}</b>`;
     box.append(h);
-    const sizes = DIAMETERS[sewer ? 'sewer' : 'water'];
+    const sizes = sectionSizes(project.settings, selection.sys);
 
     const ld = document.createElement('label'); ld.append('Диаметр, мм');
     const sd = document.createElement('select');
@@ -1029,9 +1028,7 @@ $('#fusion').addEventListener('click', async (ev) => {
       body: JSON.stringify(scene) });
     const out = await res.json().catch(() => ({ error: 'Перезапустите сервер планировщика (npm start).' }));
     if (!res.ok) throw Object.assign(new Error(out.error), { code: out.code });
-    const done = out.updated ? 'Модель в Fusion 360 обновлена.' : 'Модель построена в новом документе Fusion 360.';
-    const { issues } = scene, more = issues.length > 3 ? ` и ещё ${issues.length - 3}` : '';
-    hint(issues.length ? `${done} Фитингам не хватает места: ${issues.slice(0, 3).join('; ')}${more}.` : done, issues.length ? 15000 : 6000);
+    hint(resultText(out, scene.issues), scene.issues.length || out.failed ? 15000 : 6000);
   } catch (e) {
     hint(e.code === 'offline'
       ? 'Нет связи с Fusion 360: запустите его и включите Preferences → General → API → «Fusion MCP Server».'

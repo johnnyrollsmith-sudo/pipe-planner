@@ -11,6 +11,10 @@ export const MATERIALS = {
 export const material = (key) => MATERIALS[key] || MATERIALS.ppr;
 export const sizesOf = (key) => Object.keys(material(key).sizes).map(Number);
 
+const SEWER_SIZES = [32, 40, 50, 75, 90, 110, 125, 160];
+/** Диаметры, которые можно задать участку трубы: у воды — из сортамента выбранного материала. */
+export const sectionSizes = (settings, sys) => (sys === 'sewer' ? SEWER_SIZES : sizesOf(settings.waterMaterial));
+
 const nearest = (list, value, of = (x) => x) => list.reduce((a, b) => (Math.abs(of(b) - value) < Math.abs(of(a) - value) ? b : a));
 
 /** Наружный Ø трубы другого материала с ближайшим внутренним Ø (чтобы не потерять напор). */

@@ -82,6 +82,8 @@ export function normalizeProject(p) {
   out.settings.sewerSlopes = { ...(p.settings?.sewerSlopes || {}) };
   // старый формат: ГВС шла на высоте ХВС — поднимаем на 100 мм, чтобы трубы не совпадали
   if (p.settings && p.settings.hotRouteHeight === undefined) out.settings.hotRouteHeight = +out.settings.waterRouteHeight + 100;
+  // старый формат: воду считали открытой, с гильзами — не меняем чужую спецификацию молча
+  if (p.settings?.waterInWall === undefined) out.settings.waterInWall = false;
   // старый формат: один уклон на всё — переносим на основной диаметр
   if (p.settings?.sewerSlope !== undefined && !(out.settings.sewerDiameter in out.settings.sewerSlopes)) {
     out.settings.sewerSlopes[out.settings.sewerDiameter] = +p.settings.sewerSlope;

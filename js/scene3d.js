@@ -7,7 +7,7 @@ import { laneFn } from './render.js';
 import { tapDepth, layerGap } from './inwall.js';
 import { material, fittingName } from './materials.js';
 import { add, joint, marks, pipe, pipeBend, manifold, sleeve, htSize, riserSpace, MANIFOLD } from './fittings3d.js';
-import { wallA, wallB, wallLength, dist, dot3 } from './geometry.js';
+import { thick, wallA, wallB, wallLength, dist, dot3 } from './geometry.js';
 
 const TAP_SPREAD = 75;    // выводы ХВС и ГВС разнесены от оси прибора, мм (150 мм между ними)
 const STACK_D = 110;      // Ø стояка канализации, мм
@@ -61,21 +61,21 @@ function wallShapes(walls) {
         const l = wallLength(o);
         if (o === w || l <= 1 || Math.min(dist(P, wallA(o)), dist(P, wallB(o))) > 1) continue;
         const cos = Math.abs((u.x * (o.x2 - o.x1) + u.y * (o.y2 - o.y1)) / l);
-        if (cos < 0.02) ext = Math.max(ext, o.thickness / 2);
-        else if (cos < 0.9999) posts.push({ ...flip(P, 0), r: Math.min(w.thickness, o.thickness) / 2 });
+        if (cos < 0.02) ext = Math.max(ext, thick(o) / 2);
+        else if (cos < 0.9999) posts.push({ ...flip(P, 0), r: Math.min(thick(w), thick(o)) / 2 });
       }
       return ext;
     };
     const e1 = extend(wallA(w)), e2 = extend(wallB(w));
-    return { name: `Стена ${i + 1}`, t: +w.thickness,
+    return { name: `Стена ${i + 1}`, t: thick(w),
       a: flip({ x: w.x1 - u.x * e1, y: w.y1 - u.y * e1 }, 0), b: flip({ x: w.x2 + u.x * e2, y: w.y2 + u.y * e2 }, 0) };
   });
   return { boxes, posts };
 }
 
-/** Разрезать отрезки в точках, где на них приходят другие, и убрать наложения. */
-export function splitOverlaps(segs) {
-  const pts = segs.flatMap((s) => [s.a, s.b]);
+/** Разрезать отрезки в точках, где на них приходят другие или стоят выводы (taps), и убрать наложения. */
+export function splitOverlaps(segs, taps = []) {
+  const pts = [...taps, ...segs.flatMap((s) => [s.a, s.b])];
   const out = new Map();
   for (const s of segs) {
     const L = len3(s.a, s.b);
@@ -132,13 +132,13 @@ export function shiftAlong(segs, base, u, s, moved = new Map()) {
 /** Наименьший подъём канализации: внизу косой тройник с отводом 45° или пара отводов 45°, наверху отвод 87°. */
 function riserMin(segs, base, d) {
   const ends = segs.filter((q) => key3(q.a) === key3(base) || key3(q.b) === key3(base));
-  return riserSpace(ends.length > 1 ? Math.max(...ends.map((q) => q.d)) : 0, d);
+  return riserSpace(ends.length > 1 ? Math.max(d, ...ends.map((q) => q.d)) : 0, d);
 }
 
 /** Название фитинга, которого нет в плане отдельным узлом (обход торца, низ коллектора). */
 function plainName(sewer, arms) {
   const d = Math.max(...arms.map((a) => a.d));
-  if (arms.length > 2) return `Тройник Ø${d}`;
+  if (arms.length > 2) return `${arms.length > 3 ? 'Крестовина' : 'Тройник'} Ø${d}`;
   const turn = arms.length === 2 ? 180 - Math.acos(Math.max(-1, Math.min(1, dot3(arms[0].dir, arms[1].dir)))) * 180 / Math.PI : 0;
   return `${sewer ? 'Отвод' : 'Уголок'} ${Math.abs(turn - 90) < 2 ? (sewer ? (arms.some((a) => !a.up && a.dir.z < -0.99) ? 87 : '2×45') : 90) : Math.round(turn)}° Ø${d}`;
 }
@@ -238,13 +238,65 @@ export function clashes(axes, clear = -1) {
   return [...out];
 }
 
+/**
+ * Вода в стене, проход сквозь перегородку: слои двух её сторон отмерены каждый от своей поверхности и в тонкой
+ * стене заходят друг за друга. Двум уголкам между ними места нет, поэтому за проходом труба идёт в той же
+ * плоскости, что и до него. Возвращает сдвиги узлов по ниткам, `${strand}|${node}` → вектор, и узлы таких проходов.
+ */
+function alignPasses(plan, r, lane) {
+  const { graph } = plan, off = new Map(), joints = new Set();
+  if (!r.inWall) return { off, joints };
+  const zero = { x: 0, y: 0, z: 0 };
+  const align = (strand, edges, starts) => {
+    const L = lane(r.sys, strand), adj = new Map();
+    const pos = (id) => add(flip(sidePoint(graph, id, L), 0), off.get(`${strand}|${id}`) || zero);
+    for (const id of edges) { const e = graph.edges.get(id); for (const [p, q] of [[e.a, e.b], [e.b, e.a]]) { if (!adj.has(p)) adj.set(p, []); adj.get(p).push({ to: q, e }); } }
+    // ближнему слою нужно ещё разойтись с дальним, где идёт магистраль другой системы
+    const other = plan.systems[r.sys === 'hot' ? 'cold' : 'hot'];
+    const need = Math.max(layerGap(strand ? r.branchMaterial : r.material, strand ? r.branchDiameter : r.diameter),
+      !r.deep && other.deep && other.nodes.size ? -lane(other.sys) + lane(r.sys) + 1.5 * other.diameter : 0);
+    const seen = new Set(starts), queue = [...starts];
+    while (queue.length) {
+      const k = queue.shift();
+      for (const { to, e } of adj.get(k) || []) {
+        if (seen.has(to)) continue;
+        seen.add(to); queue.push(to);
+        if (e.kind !== 'pass') continue;
+        const sg = e.a === k ? 1 : -1, v = { x: e.dir.x * sg, y: -e.dir.y * sg, z: 0 }, gap = dot3(add(pos(to), pos(k), -1), v);
+        if (gap >= need) continue;
+        // вместе с узлом сдвигается всё, что идёт вдоль этой стороны стены
+        const side = new Set([k, to]), stack = [to];
+        while (stack.length) {
+          const q = stack.pop();
+          off.set(`${strand}|${q}`, add(off.get(`${strand}|${q}`) || zero, v, -gap));
+          for (const n of adj.get(q) || []) {
+            if (n.e.kind === 'pass' || side.has(n.to) || Math.abs(dot3(add(pos0(n.to), pos0(q), -1), v)) > 1) continue;
+            side.add(n.to); stack.push(n.to);
+          }
+        }
+        joints.add(`${strand}|${k}`).add(`${strand}|${to}`);
+      }
+    }
+    function pos0(id) { return flip(sidePoint(graph, id, L), 0); }
+  };
+  align(0, r.edges, r.connections.filter((c) => c.point.type === 'source').map((c) => c.node));
+  for (const b of r.branches) align(b.strand, b.edges, [b.nodes[0]]);
+  return { off, joints };
+}
+
 function systemShapes(project, plan, r, lane, height, strandZ, places) {
   const graph = plan.graph, sys = r.sys, sewer = sys === 'sewer';
-  const at = (node, h, strand = 0) => flip(sidePoint(graph, node, lane(sys, strand)), (r.inWall && strandZ.get(`${sys}|${strand}`)) || h);
+  const { off, joints } = alignPasses(plan, r, lane);
+  const at = (node, h, strand = 0) => {
+    const p = flip(sidePoint(graph, node, lane(sys, strand)), (r.inWall && strandZ.get(`${sys}|${strand}`)) || h), o = off.get(`${strand}|${node}`);
+    return o ? add(p, o) : p;
+  };
+  // от оси трубы в узле до поверхности стены, на которую смотрит прибор
+  const depthAt = (node, strand, n) => -lane(sys, strand) - (off.has(`${strand}|${node}`) ? dot3(off.get(`${strand}|${node}`), n) : 0);
   const issues = [];
   const groups = new Map();                          // нитка → { segs, open, names, bends }
   const group = (strand) => {
-    if (!groups.has(strand)) groups.set(strand, { segs: [], open: new Map(), names: new Map(), bends: new Set(), free: new Set(), moved: new Map(), roots: [] });
+    if (!groups.has(strand)) groups.set(strand, { segs: [], open: new Map(), names: new Map(), bends: new Set(), free: new Set(), moved: new Map(), roots: [], taps: [] });
     return groups.get(strand);
   };
   const bodies = [], axes = [];
@@ -273,7 +325,7 @@ function systemShapes(project, plan, r, lane, height, strandZ, places) {
   for (const g of groups.values()) g.segs = mergeStraight(g.segs, nodesAt);
 
   for (const f of r.fittings) {
-    if (f.kind !== 'pass') group(f.strand || 0).names.set(key3(at(f.node, f.h, f.strand)), f.name);
+    if (f.kind !== 'pass' && !joints.has(`${f.strand || 0}|${f.node}`)) group(f.strand || 0).names.set(key3(at(f.node, f.h, f.strand)), f.name);
   }
 
   // ---------- коллекторы ----------
@@ -299,7 +351,7 @@ function systemShapes(project, plan, r, lane, height, strandZ, places) {
     // между трассой и коллектором нужно место для поворотов и гаек «евроконус»
     const dz = +p.height - h0, zc = h0 + (dz < 0 ? -1 : 1) * Math.max(Math.abs(dz), 160);
     // в стене гребёнка и опуски — в ближнем слое, горизонтальные трубы — в дальнем: так они расходятся
-    const start = add(base, u, shift), front = r.inWall ? add(start, n, -lane(sys) - tapDepth(r.material, r.diameter)) : start;
+    const start = add(base, u, shift), front = r.inWall ? add(start, n, depthAt(node, 0, n) - tapDepth(r.material, r.diameter)) : start;
     const top = { ...front, z: zc }, out = { x: 0, y: 0, z: zc > h0 ? -1 : 1 };
     bodies.push(...manifold(top, u, n, out, order.length, r.inWall ? 24 : lane(sys), p.name));
     axes.push({ a: add(top, u, MANIFOLD.start), b: add(top, u, MANIFOLD.start + order.length * MANIFOLD.pitch), d: 32, manifold: true, group: `${sys}|0`, label: `«${p.name}»` });
@@ -327,13 +379,21 @@ function systemShapes(project, plan, r, lane, height, strandZ, places) {
   const otherNear = plan.systems[sys === 'hot' ? 'cold' : 'hot'];
   function outOfDepth(g, c, base, n, strand) {
     const mat = strand ? r.branchMaterial : r.material, dz = c.h - base.z, sg = Math.sign(dz);
-    const k3 = (q) => { if (!g.open.has(key3(q))) g.open.set(key3(q), [{ dir: n, d: c.d, open: true, up: true }]); };
-    if (Math.abs(dz) < 10) { k3(base); return; }
+    const depth = depthAt(c.node, strand, n), tap = tapDepth(mat, c.d);
+    const k3 = (q, face) => { g.taps.push(q); if (!g.open.has(key3(q))) g.open.set(key3(q), [{ dir: n, d: c.d, open: true, up: true, face }]); };
+    if (Math.abs(dz) < 10) { k3(base, depth); return; }
+    // до водорозетки ближе, чем два уголка (или нельзя выходить вперёд — там магистраль): поднимаемся в своей плоскости, а водорозетку удлиняем до поверхности
+    if (!r.deep || depth - tap < layerGap(mat, c.d) - 1) {
+      const top = { ...base, z: c.h };
+      g.segs.push({ a: base, b: top, d: c.d });
+      k3(top, depth);
+      return;
+    }
     let z = base.z;
     // ближний слой на пути занят магистралью другой системы — проходим её в глубине
     if (!r.collectorMode && otherNear.nodes.size && !otherNear.deep && (other - z) * sg > -40 && (c.h - other) * sg > -40) z = other + sg * 60;
     if ((c.h - z) * sg < 60) issues.push(`«${c.point.name}» (${SYSTEMS[sys].label}): выход ${Math.round(c.h)} мм слишком близко к трассе ${Math.round(z)} мм`);
-    const turn = { ...base, z }, front = add(turn, n, -lane(sys, strand) - tapDepth(mat, c.d)), top = { ...front, z: c.h };
+    const turn = { ...base, z }, front = add(turn, n, depth - tap), top = { ...front, z: c.h };
     // труба пришла с другой стороны стены: сразу поворачиваем к водорозетке, без захода вглубь и обратно
     let from = turn;
     const mine = g.segs.filter((q) => key3(q.a) === key3(base) || key3(q.b) === key3(base));
@@ -342,7 +402,7 @@ function systemShapes(project, plan, r, lane, height, strandZ, places) {
       if (dot3(dir3(base, far), n) > 0.999) { g.segs.splice(g.segs.indexOf(mine[0]), 1); from = far; }
     }
     g.segs.push({ a: base, b: turn, d: c.d }, { a: from, b: front, d: c.d }, { a: front, b: top, d: c.d });
-    k3(top);
+    k3(top, tap);
   }
 
   // ---------- приборы, вводы, стояк ----------
@@ -374,13 +434,14 @@ function systemShapes(project, plan, r, lane, height, strandZ, places) {
     const need = sewer && c.vertical ? riserMin(g.segs, base, c.d) : 0;
     if (c.vertical < need) issues.push(`«${p.name}»: подъём слива ${Math.round(c.vertical)} мм, а отводам Ø${c.d} нужно ${Math.ceil(need)} мм`);
     const lift = c.vertical && c.vertical >= need;
-    if (r.inWall && r.deep && p.type === 'fixture') { outOfDepth(g, c, base, n, strand); continue; }
+    if (r.inWall && (r.deep || off.has(`${strand}|${c.node}`)) && p.type === 'fixture') { outOfDepth(g, c, base, n, strand); continue; }
     if (c.vertical && !lift) g.names.delete(key3(base)); // узел уже не «с вертикали на горизонталь»
     const top = lift ? { ...base, z: c.h } : base;
     if (lift) g.segs.push({ a: base, b: top, d: c.d });
     const k = key3(top);
     if (!g.open.has(k)) g.open.set(k, []);
-    if (!g.open.get(k).length) g.open.get(k).push({ dir: n, d: c.d, open: true, up: true });
+    if (!g.open.get(k).length) g.open.get(k).push({ dir: n, d: c.d, open: true, up: true, ...(r.inWall && { face: depthAt(c.node, strand, n) }) });
+    g.taps.push(top);
   }
 
   // гильзы — там, где труба в итоге проходит сквозь стену
@@ -391,7 +452,7 @@ function systemShapes(project, plan, r, lane, height, strandZ, places) {
     const place = (node, h) => { const q = at(node, h, strand); return moved.get(key3(q)) || q; };
     const a = place(f.node, f.h), b = place(f.other, r.heights.get(f.other) ?? f.h), l = len3(a, b);
     if (l < 1) continue;
-    const t = Math.min(l, (+w?.thickness || 100) + 20), v = dir3(a, b);
+    const t = Math.min(l, (w ? thick(w) : 100) + 20), v = dir3(a, b);
     bodies.push(sleeve(add(a, v, (l - t) / 2), v, t, +/Ø([\d.]+)/.exec(f.name)?.[1] || r.diameter, f.name));
   }
 
@@ -399,7 +460,7 @@ function systemShapes(project, plan, r, lane, height, strandZ, places) {
   for (const [strand, g] of groups) {
     const mat = strand ? r.branchMaterial : r.material, kind = sewer ? 'sewer' : material(mat).joint;
     const copper = !sewer && mat === 'copper', look = copper ? 'copper' : 'system';
-    const segs = mergeStraight(splitOverlaps(g.segs), g.open);
+    const segs = mergeStraight(splitOverlaps(g.segs, g.taps), g.open);
     const who = strand ? ` к «${r.branches.find((b) => b.strand === strand)?.point.name}»` : '';
     axes.push(...segs.map((q) => ({ a: q.a, b: q.b, d: q.d, sewer, group: `${sys}|${strand}`, label: `${SYSTEMS[sys].label}${who}` })));
     const pts = pointsOf(segs);
@@ -413,6 +474,7 @@ function systemShapes(project, plan, r, lane, height, strandZ, places) {
         if (!level.has(o)) { level.set(o, level.get(k) + 1); queue.push(o); }
       }
     }
+    if ([...g.open.keys()].some((k) => !pts.has(k))) issues.push(`${SYSTEMS[sys].label}${who}: вывод к прибору не попал на трубу и не показан`);
     const nodes = new Map();
     for (const [k, { p, ends }] of pts) {
       const arms = ends.map(({ seg, dir }) => ({ seg, dir, d: seg.d,
@@ -473,8 +535,8 @@ function thinWalls(project, plan, lane) {
       need.set(w, Math.max(need.get(w) || 0, at[e.side], at[1] && at[-1] ? at[1] + at[-1] : 0));
     }
   }
-  return [...need].filter(([w, d]) => +w.thickness < d)
-    .map(([w, d]) => `стена ${project.walls.indexOf(w) + 1} (${w.thickness} мм) тоньше, чем нужно трубам воды (${d} мм)`);
+  return [...need].filter(([w, d]) => thick(w) < d)
+    .map(([w, d]) => `стена ${project.walls.indexOf(w) + 1} (${thick(w)} мм) тоньше, чем нужно трубам воды (${d} мм)`);
 }
 
 /** Всё, что нужно fusion/build.py, чтобы построить модель. */
@@ -511,4 +573,12 @@ export function buildScene(project, plan) {
   const labels = project.points.map((p) => ({ text: p.name || '', nx: p.nx, ny: -p.ny,
     ...flip({ x: p.x + p.nx * LABEL_OFFSET, y: p.y + p.ny * LABEL_OFFSET }, 0) })).filter((l) => l.text.trim());
   return { id: project.id, height, walls: boxes, posts, systems, labels, issues: [...new Set([...thin, ...systems.flatMap((s) => s.issues), ...clashes(axes)])] };
+}
+
+/** Что сказать после построения: первый аргумент — ответ fusion/build.py, issues — замечания сцены. */
+export function resultText({ updated, failed = 0 }, issues) {
+  const parts = [updated ? 'Модель в Fusion 360 обновлена.' : 'Модель построена в новом документе Fusion 360.'];
+  if (failed) parts.push(`Fusion не смог собрать часть деталей (${failed}): фитинги местами могут быть без отверстий или из кусков.`);
+  if (issues.length) parts.push(`Проверьте: ${issues.slice(0, 3).join('; ')}${issues.length > 3 ? ` и ещё ${issues.length - 3}` : ''}.`);
+  return parts.join(' ');
 }

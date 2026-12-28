@@ -2,7 +2,7 @@
 
 import { SYSTEMS } from './model.js';
 import { sidePoint } from './graph.js';
-import { projectOnSegment, wallDimensions, segmentIntersection, outerChains } from './geometry.js';
+import { projectOnSegment, wallDimensions, segmentIntersection, outerChains, thick } from './geometry.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 export const ICON_OFFSET = 380; // насколько значок точки отстоит от оси стены, мм
@@ -33,7 +33,7 @@ export function manualRouteLine(project, r) {
     && projectOnSegment(b, { x: q.x1, y: q.y1 }, { x: q.x2, y: q.y2 }).dist < 1.5);
   const l = Math.hypot(r.x2 - r.x1, r.y2 - r.y1) || 1;
   const n = r.nx !== undefined ? { x: r.nx, y: r.ny } : { x: -(r.y2 - r.y1) / l, y: (r.x2 - r.x1) / l };
-  const d = (w?.thickness ?? 120) / 2 + SYSTEMS[r.sys].lane;
+  const d = (w ? thick(w) : 120) / 2 + SYSTEMS[r.sys].lane;
   return { x1: r.x1 + n.x * d, y1: r.y1 + n.y * d, x2: r.x2 + n.x * d, y2: r.y2 + n.y * d };
 }
 
@@ -61,7 +61,7 @@ export function renderScene(L, project, plan, view, selection) {
   // Стены
   for (const w of project.walls) {
     const sel = selection?.kind === 'wall' && selection.id === w.id;
-    el('line', { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2, 'stroke-width': Math.max(w.thickness, 2 * px),
+    el('line', { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2, 'stroke-width': Math.max(thick(w), 2 * px),
       class: `wall${w.allowPipes === false ? ' nopipes' : ''}${sel ? ' sel' : ''}`, 'data-wall': w.id }, L.walls);
   }
   if (project.settings.showWallNumbers) {
