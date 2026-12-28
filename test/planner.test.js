@@ -293,7 +293,7 @@ test('коллектор: к каждому прибору своя труба, 
   assert.deepEqual(bom.pipes.map((x) => x.d), [20, 16]);           // подача Ø20 и подводки Ø16
   const names = Object.fromEntries(bom.fittings);
   assert.equal(names['Коллектор ХВС на 3 выхода'], 1);
-  assert.equal(names['Фитинг подключения к коллектору (евроконус) Ø16'], 3);
+  assert.equal(names['Евроконус для металлопластика Ø16'], 3);
   assert.deepEqual(plan.warnings.filter((w) => !/Канализация|Горячая/.test(w)), []);
 });
 

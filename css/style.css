@@ -74,3 +74,5 @@ main { flex: 1; display: flex; min-height: 0; }
 #bom details.cuts ol { margin: 4px 0 6px; padding-left: 22px; }
 #bom details.cuts .rest { color: #9aa5b1; }
 @media print { #bom details.cuts > :not(summary) { display: block; } }
+#bom h5 { margin: 8px 0 2px; font-size: 13px; }
+.form label select { width: 175px; }

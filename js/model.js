@@ -24,6 +24,7 @@ export const FIXTURE_PRESETS = {
 };
 
 export const DEFAULT_SETTINGS = {
+  waterMaterial: 'ppr',   // тип труб водоснабжения (ключ MATERIALS)
   waterDiameter: 20,      // наружный Ø труб водоснабжения, мм
   sewerDiameter: 50,      // Ø канализационных труб, мм
   waterRouteHeight: 300,  // высота трассы ХВС по стенам, мм
@@ -31,6 +32,7 @@ export const DEFAULT_SETTINGS = {
   sewerOutletHeight: 100, // высота ввода в стояк канализации, мм
   sewerSlopes: {},        // уклон канализации по диаметрам, % ({"110": 2}); нет записи — по норме
   turnPenalty: 500,       // «цена» одного поворота при трассировке, мм
+  branchMaterial: 'mlcp', // тип подводок от коллектора
   branchDiameter: 16,     // Ø подводок от коллектора к приборам, мм
   passPenalty: 1500,      // «цена» прохода сквозь стену, мм
   gridStep: 50,

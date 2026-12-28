@@ -2,6 +2,7 @@ import { SYSTEMS, FIXTURE_PRESETS, slopeFor, sewerDiameters, uid, newProject, no
 import { computePlan } from './planner.js';
 import { renderScene, el, iconPos, manualRouteLine, laneFn } from './render.js';
 import { sidePoint } from './graph.js';
+import { MATERIALS, material, sizesOf, convertDiameter } from './materials.js';
 import { buildScene } from './scene3d.js';
 import { elevationData, elevationSvg, elevationScale, elevationsExport, elevationHeight } from './elevation.js';
 import { projectOnSegment, wallA, wallB, wallLength, dist } from './geometry.js';
@@ -880,9 +881,12 @@ function renderBom() {
   if (water.length || plan.waterFittings.length) {
     const dots = ['cold', 'hot'].filter((s) => plan.bom.some((b) => b.sys === s))
       .map((s) => `<span class="dot" style="background:${SYSTEMS[s].color}"></span>`).join('');
-    html += `<h4>${dots}Водоснабжение (ХВС + ГВС), ${water.map((p) => `Ø${p.d}`).join(' / ')} мм</h4><table>${pipeRows(water)}`;
-    for (const [name, n] of plan.waterFittings) html += `<tr><td>${name}</td><td class="n">${n} шт</td></tr>`;
-    html += `</table>${cuts(water)}`;
+    html += `<h4>${dots}Водоснабжение (ХВС + ГВС)</h4>`;
+    for (const g of plan.waterGroups) {
+      html += `<h5>${material(g.mat).title}${g.pipes.length ? `, ${g.pipes.map((p) => `Ø${p.d}`).join(' / ')} мм` : ''}</h5><table>${pipeRows(g.pipes)}`;
+      for (const [name, n] of g.fittings) html += `<tr><td>${name}</td><td class="n">${n} шт</td></tr>`;
+      html += `</table>${cuts(g.pipes)}`;
+    }
   }
   for (const b of plan.bom.filter((x) => x.sys === 'sewer')) {
     const m = SYSTEMS[b.sys];
@@ -902,11 +906,26 @@ function syncSettings() {
   });
   document.querySelectorAll('#settings [data-show]').forEach((i) => { i.checked = !!s.show[i.dataset.show]; });
   $('#bgOpacity').value = project.background?.opacity ?? 0.5;
+  for (const [id, mat] of [['#sizesWater', s.waterMaterial], ['#sizesBranch', s.branchMaterial]]) $(id).replaceChildren(...sizesOf(mat).map((d) => new Option('', d)));
   renderSlopes(true);
 }
-document.querySelectorAll('#settings [data-key]').forEach((i) => i.addEventListener('change', () => commit(() => {
-  project.settings[i.dataset.key] = i.type === 'checkbox' ? i.checked : +i.value;
-})));
+for (const sel of document.querySelectorAll('#settings select')) for (const [k, m] of Object.entries(MATERIALS)) sel.add(new Option(m.title, k));
+document.querySelectorAll('#settings [data-key]').forEach((i) => i.addEventListener('change', () => {
+  if (i.tagName === 'SELECT') return setMaterial(i.dataset.key, i.value);
+  commit(() => { project.settings[i.dataset.key] = i.type === 'checkbox' ? i.checked : +i.value; });
+}));
+
+/** Сменить тип труб: диаметры (и заданные вручную на участках) — с ближайшим внутренним сечением. */
+function setMaterial(key, to) {
+  const s = project.settings, from = s[key], dKey = key === 'waterMaterial' ? 'waterDiameter' : 'branchDiameter', was = s[dKey];
+  commit(() => {
+    s[key] = to;
+    s[dKey] = convertDiameter(was, from, to);
+    if (key === 'waterMaterial') for (const x of project.sections) if (x.sys !== 'sewer' && +x.diameter) x.diameter = convertDiameter(x.diameter, from, to);
+  });
+  syncSettings();
+  hint(`${material(to).title}: Ø${was} → Ø${s[dKey]}`);
+}
 document.querySelectorAll('#settings [data-show]').forEach((i) => i.addEventListener('change', () => commit(() => {
   project.settings.show[i.dataset.show] = i.checked;
 })));
@@ -1005,11 +1024,14 @@ $('#fusion').addEventListener('click', async (ev) => {
   b.disabled = true;
   hint('Строю модель в Fusion 360…', 200000);
   try {
+    const scene = buildScene(project, plan);
     const res = await fetch('/api/fusion', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildScene(project, plan)) });
+      body: JSON.stringify(scene) });
     const out = await res.json().catch(() => ({ error: 'Перезапустите сервер планировщика (npm start).' }));
     if (!res.ok) throw Object.assign(new Error(out.error), { code: out.code });
-    hint(out.updated ? 'Модель в Fusion 360 обновлена.' : 'Модель построена в новом документе Fusion 360.', 6000);
+    const done = out.updated ? 'Модель в Fusion 360 обновлена.' : 'Модель построена в новом документе Fusion 360.';
+    const { issues } = scene, more = issues.length > 3 ? ` и ещё ${issues.length - 3}` : '';
+    hint(issues.length ? `${done} Фитингам не хватает места: ${issues.slice(0, 3).join('; ')}${more}.` : done, issues.length ? 15000 : 6000);
   } catch (e) {
     hint(e.code === 'offline'
       ? 'Нет связи с Fusion 360: запустите его и включите Preferences → General → API → «Fusion MCP Server».'

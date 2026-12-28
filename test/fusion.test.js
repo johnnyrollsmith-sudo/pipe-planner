@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { computePlan } from '../js/planner.js';
-import { demoProject, normalizeProject, makeCollector } from '../js/model.js';
-import { buildScene, mergeStraight } from '../js/scene3d.js';
+import { demoProject, newProject, normalizeProject, makeCollector, makeSource, makeFixture } from '../js/model.js';
+import { buildScene, mergeStraight, splitOverlaps, shiftAlong } from '../js/scene3d.js';
+import { joint, riserSpace } from '../js/fittings3d.js';
 import { buildScript, parseRpc, sendToFusion } from '../fusion/client.js';
 
-const P = (x, y, z) => ({ x, y, z });
+const P = (x, y, z) => ({ x, y, z }), X = P(1, 0, 0);
 const scene = (edit = () => {}) => { const p = demoProject(); edit(p); return buildScene(p, computePlan(p)); };
 const numbers = (o) => (typeof o === 'number' ? [o] : o && typeof o === 'object' ? Object.values(o).flatMap(numbers) : []);
 
@@ -15,14 +16,16 @@ test('сцена: все системы, координаты конечны, о
   assert.deepEqual(s.systems.map((x) => x.sys), ['cold', 'hot', 'sewer']);
   assert.ok(numbers(s).every(Number.isFinite));
   // квартира на плане занимает y от 0 до 4000 вниз — в 3D от −4000 до 0
-  for (const p of s.systems.flatMap((x) => x.pipes)) assert.ok(p.a.y < 0 && p.a.y > -4000 && p.a.z >= 0);
-  assert.equal(s.systems[2].stacks.length, 1);
+  for (const b of s.systems.flatMap((x) => x.bodies)) for (const q of b.add) { const c = q.a || q.c; assert.ok(c.y < 0 && c.y > -4000, b.name); }
+  assert.ok(s.systems[2].bodies.some((b) => b.name === 'Тройник стояка'));
 });
 
 test('сцена: коллекторная схема даёт коллектор и подводки', () => {
   const cold = scene((p) => p.points.push(makeCollector('cold', 1500, 0, 0, 1))).systems[0];
-  assert.equal(cold.boxes.length, 1);
-  assert.ok(cold.pipes.some((p) => p.name === 'Труба Ø16 к «Унитаз»'));
+  const count = (name) => cold.bodies.filter((b) => b.name === name).length;
+  assert.equal(count('Коллектор ХВС'), 1);
+  assert.equal(count('Гайка «евроконус» 3/4″'), 6);
+  assert.ok(count('Труба Ø16 к «Унитаз»') > 0);
 });
 
 test('сцена: выключенная система приходит скрытой', () => {
@@ -34,6 +37,46 @@ test('соосные отрезки склеиваются, у тройника 
   assert.equal(mergeStraight([a, b]).length, 1);
   assert.equal(mergeStraight([a, b, { a: P(100, 0, 0), b: P(100, 50, 0), d: 20 }]).length, 3);
   assert.equal(mergeStraight([a, { ...b, d: 16 }]).length, 2);
+});
+
+test('шаг назад по той же линии убирается, наложения режутся', () => {
+  const back = mergeStraight([{ a: P(1500, 0, 0), b: P(300, 0, 0), d: 16 }, { a: P(300, 0, 0), b: P(310, 0, 0), d: 16 }]);
+  assert.deepEqual(back.map((s) => Math.abs(s.a.x - s.b.x)), [1190]);
+  assert.equal(splitOverlaps([{ a: P(0, 0, 0), b: P(0, 0, 200), d: 20 }, { a: P(0, 0, 0), b: P(0, 0, 500), d: 20 }]).length, 2);
+});
+
+test('сдвиг вывода вдоль трассы: конец укорачивается, у угла сдвига нет', () => {
+  const segs = [{ a: P(0, 0, 0), b: P(1000, 0, 0), d: 20 }];
+  assert.equal(shiftAlong(segs, P(1000, 0, 0), X, -75).x, 925);
+  assert.equal(Math.max(segs[0].a.x, segs[0].b.x), 925);
+  assert.equal(shiftAlong([{ a: P(0, 0, 0), b: P(1000, 0, 0), d: 20 }], P(500, 0, 0), X, 75).x, 575); // посреди трубы
+  assert.equal(shiftAlong([{ a: P(0, 0, 0), b: P(0, 900, 0), d: 20 }, { a: P(0, 0, 0), b: P(900, 0, 0), d: 20 }], P(0, 0, 0), X, 75), null);
+});
+
+test('канализация: с вертикали на горизонталь — два отвода 45°, подъём из магистрали — косой тройник и отвод', () => {
+  const down = { dir: P(-1, 0, 0), d: 50, up: false }, on = { dir: X, d: 50, up: true }, rise = { dir: P(0, 0, 1), d: 50, up: true };
+  const pair = joint('sewer', P(0, 0, 0), [down, rise], 1, 'Отвод');
+  assert.deepEqual(pair.bodies.map((b) => b.name), ['Отвод 45°', 'Отвод 45°']);
+  const tee = joint('sewer', P(0, 0, 0), [down, on, rise], 1, 'Тройник 45° (косой)');
+  assert.deepEqual(tee.bodies.map((b) => b.name), ['Тройник 45° (косой)', 'Отвод 45°']);
+  assert.ok(tee.z.every((z) => z + 46 > 0)); // тройник сдвинут вниз по течению, но устья раструбов (l1 = 46) снаружи узла
+  // центры отводов — на z1 + l1 + z2 друг от друга: гладкий конец входит в раструб, а не в соседний фитинг
+  assert.equal(Math.round(riserSpace(0, 110)), 239);
+});
+
+test('обход торца стены — под прямыми углами, без косых труб', () => {
+  const p = newProject();
+  p.walls.push({ id: 'a', x1: 0, y1: 0, x2: 2000, y2: 0, thickness: 120, allowPipes: true });
+  p.points.push(makeSource('cold', 500, 0, 0, 1), makeFixture('washer', 500, 0, 0, -1));
+  p.settings.passPenalty = 100000;
+  const { bodies } = buildScene(p, computePlan(p)).systems[0];
+  const pipes = bodies.filter((b) => /^Труба/.test(b.name)).map((b) => b.add[0]);
+  assert.ok(pipes.length >= 3);
+  for (const q of pipes) assert.equal([q.b.x - q.a.x, q.b.y - q.a.y, q.b.z - q.a.z].filter((v) => Math.abs(v) > 0.01).length, 1);
+});
+
+test('низкий подъём унитаза попадает в замечания', () => {
+  assert.ok(scene().issues.some((t) => t.includes('Унитаз')));
 });
 
 test('id проекта сохраняется, старый файл получает новый', () => {

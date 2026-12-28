@@ -2,6 +2,7 @@
 # и передаёт скрипт MCP-серверу Fusion. Размеры сцены — мм, внутри Fusion — см.
 import base64
 import json
+import math
 
 import adsk.core
 import adsk.fusion
@@ -15,6 +16,20 @@ LABELS = 'Подписи'
 app = adsk.core.Application.get()
 tmp = adsk.fusion.TemporaryBRepManager.get()
 UNION = adsk.fusion.BooleanTypes.UnionBooleanType
+DIFFERENCE = adsk.fusion.BooleanTypes.DifferenceBooleanType
+INTERSECT = adsk.fusion.BooleanTypes.IntersectionBooleanType
+
+# материалы изделий: название и цвет
+LOOKS = {
+    'ppr': ('PP-R', (240, 240, 236)),
+    'ht': ('HT серый RAL 7037', (125, 127, 125)),
+    'brass': ('Латунь', (205, 170, 90)),
+    'copper': ('Медь', (196, 112, 74)),
+    'solder': ('Припой', (205, 205, 200)),
+    'bronze': ('Латунь гильз', (222, 190, 120)),
+    'steel': ('Сталь', (190, 194, 198)),
+    'rubber': ('Резина', (25, 25, 25)),
+}
 
 
 def pt(p, z=None):
@@ -96,34 +111,104 @@ def build_walls(parent, design, scene):
     occ.component.opacity = 0.3
 
 
+def vec(v):
+    return adsk.core.Vector3D.create(v['x'], v['y'], v['z'])
+
+
+def cross_box(c, x, y, l, w, h):
+    return tmp.createBox(adsk.core.OrientedBoundingBox3D.create(c, x, y, l, w, h))
+
+
+def torus(c, axis, big, small):
+    # createTorus с осью +Z не учитывает центр — строим в начале координат и переносим
+    body = tmp.createTorus(adsk.core.Point3D.create(0, 0, 0), axis, big / 10, small / 10)
+    move = adsk.core.Matrix3D.create()
+    move.translation = adsk.core.Vector3D.create(c.x, c.y, c.z)
+    tmp.transform(body, move)
+    return body
+
+
+def flat(q):
+    """Форма нулевой длины: Fusion на такой падает."""
+    return 'b' in q and pt(q['a']).distanceTo(pt(q['b'])) < 1e-4
+
+
+def shape(q):
+    """Простая форма из js/fittings3d.js."""
+    k = q['k']
+    if k == 'cone':
+        return tmp.createCylinderOrCone(pt(q['a']), q['ra'] / 10, pt(q['b']), q['rb'] / 10)
+    if k == 'ball':
+        return tmp.createSphere(pt(q['c']), q['r'] / 10)
+    if k == 'ring':
+        return torus(pt(q['c']), vec(q['axis']), q['R'], q['r'])
+    if k == 'box':
+        return cross_box(pt(q['c']), vec(q['x']), vec(q['y']), q['l'] / 10, q['w'] / 10, q['h'] / 10)
+    if k == 'hex':  # пересечение трёх брусков, повёрнутых на 60°
+        a, b = pt(q['a']), pt(q['b'])
+        axis = a.vectorTo(b)
+        length, af = axis.length, q['af'] / 10
+        axis.normalize()
+        side = adsk.core.Vector3D.create(0, 0, 1) if abs(axis.z) < 0.9 else adsk.core.Vector3D.create(1, 0, 0)
+        side = axis.crossProduct(side)
+        side.normalize()
+        mid = adsk.core.Point3D.create((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+        body = None
+        for i in range(3):
+            turn = adsk.core.Matrix3D.create()
+            turn.setToRotation(math.pi / 3 * i, axis, adsk.core.Point3D.create(0, 0, 0))
+            x = side.copy()
+            x.transformBy(turn)
+            slab = cross_box(mid, axis, x, length, af, af * 3)
+            if body:
+                tmp.booleanOperation(body, slab, INTERSECT)
+            else:
+                body = slab
+        return body
+    # bend: часть тора между направлением x и поворотом на ang
+    c, x, y, size = pt(q['c']), vec(q['x']), vec(q['y']), (q['R'] + q['r']) / 10 * 4
+    axis = x.crossProduct(y)
+    axis.normalize()
+    body = torus(c, axis, q['R'], q['r'])
+    sin, cos = math.sin(q['ang']), math.cos(q['ang'])
+    last = adsk.core.Vector3D.create(x.x * sin - y.x * cos, x.y * sin - y.y * cos, x.z * sin - y.z * cos)
+    for inside in (y, last):
+        inside.normalize()
+        half = inside.copy()
+        half.scaleBy(size / 2)
+        mid = c.copy()
+        mid.translateBy(half)
+        tmp.booleanOperation(body, cross_box(mid, inside, axis, size, size, size), INTERSECT)
+    return body
+
+
 def build_system(parent, design, scene, s):
     occ = new_group(parent, s['name'])
-    comp = occ.component
-    for p in s['pipes']:
-        add_body(comp, cylinder(pt(p['a']), pt(p['b']), p['d']), p['name'])
-    for j in s['joints']:
-        c = pt(j['p'])
-        body = tmp.createSphere(c, max(a['d'] for a in j['arms']) * 0.65 / 10)
-        for a in j['arms']:
-            v = adsk.core.Vector3D.create(a['dir']['x'], a['dir']['y'], a['dir']['z'])
-            v.scaleBy(a['len'] / 10)
-            end = c.copy()
-            end.translateBy(v)
-            tmp.booleanOperation(body, cylinder(c, end, a['d'] * 1.25), UNION)
-        add_body(comp, body, j['name'])
-    for q in s['sleeves']:
-        add_body(comp, cylinder(pt(q['a']), pt(q['b']), q['d']), q['name'])
-    for q in s['stacks']:
-        add_body(comp, cylinder(pt(q, 0), pt(q, scene['height']), q['d']), q['name'])
-    for q in s['boxes']:
-        n = adsk.core.Vector3D.create(q['n']['x'], q['n']['y'], 0)
-        along = adsk.core.Vector3D.create(-n.y, n.x, 0)
-        add_body(comp, box(pt(q['center']), along, n, q['width'], q['depth'], q['height']), q['name'])
     color = s['color'].lstrip('#')
-    look = paint(design, s['name'], [int(color[i:i + 2], 16) for i in (0, 2, 4)])
-    if look:
-        occ.appearance = look
+    looks = {'system': paint(design, s['name'], [int(color[i:i + 2], 16) for i in (0, 2, 4)])}
+    failed = 0
+    for q in s['bodies']:
+        parts = [shape(a) for a in q['add'] if not flat(a)]
+        if not parts:
+            continue
+        body, rest = parts[0], []
+        for other in parts[1:]:
+            if not tmp.booleanOperation(body, other, UNION):
+                rest.append(other)
+        for cut in q.get('cut') or []:
+            if not tmp.booleanOperation(body, shape(cut), DIFFERENCE):
+                failed += 1
+        failed += len(rest)
+        kind = q['look']
+        if kind not in looks:
+            looks[kind] = paint(design, *LOOKS[kind])
+        for b in [body] + rest:
+            made = occ.component.bRepBodies.add(b)
+            made.name = q['name']
+            if looks[kind]:
+                made.appearance = looks[kind]
     occ.isLightBulbOn = s['visible']
+    return failed
 
 
 def build_labels(parent, scene):
@@ -171,8 +256,7 @@ def run(_context: str):
     top = new_group(root, MODEL)
     try:
         build_walls(top.component, design, scene)
-        for s in scene['systems']:
-            build_system(top.component, design, scene, s)
+        failed = sum(build_system(top.component, design, scene, s) for s in scene['systems'])
         build_labels(top.component, scene)
     except Exception:
         top.deleteMe()
@@ -200,4 +284,4 @@ def run(_context: str):
         cam.isSmoothTransition = False
         view.camera = cam
     app.activeViewport.refresh()
-    print(json.dumps({'updated': updated, 'document': doc.name}))
+    print(json.dumps({'updated': updated, 'document': doc.name, 'failed': failed}))

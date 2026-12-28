@@ -3,6 +3,7 @@
 import { buildSideGraph, edgeNormal } from './graph.js';
 import { steinerTree } from './router.js';
 import { SYSTEMS, slopeFor } from './model.js';
+import { material, sizesOf, fittingName } from './materials.js';
 import { dot3, projectOnSegment } from './geometry.js';
 
 const H_TOL = 10;        // мм: разница высот, которую считаем нулевой
@@ -446,17 +447,17 @@ function addBranches(res, project, graph, sys, collectors, targets, edits) {
     for (const n of nodes) { res.nodes.add(n); if (!res.heights.has(n)) res.heights.set(n, h0); }
     res.horizLen += total;
     res.vertLen += vc + vf;
-    if (vf) res.verticals.push({ name: t.p.name, len: vf, d });
-    if (vc) res.verticals.push({ name: `${c.p.name} → ${t.p.name}`, len: vc, d });
+    if (vf) res.verticals.push({ name: t.p.name, len: vf, d, strand });
+    if (vc) res.verticals.push({ name: `${c.p.name} → ${t.p.name}`, len: vc, d, strand });
     res.connections.push({ node: k, point: t.p, vertical: vf, hp: h0, h: t.h, d, strand });
     res.connections.push({ node: nodes[0], point: c.p, vertical: vc, hp: h0, h: c.h, d, strand, outlet: true });
-    res.endFittings.push({ name: `${vf ? 'Водорозетка (настенный уголок)' : 'Муфта комбинированная (выход из стены)'} Ø${d}`, point: t.p.name });
-    res.endFittings.push({ name: `Фитинг подключения к коллектору (евроконус) Ø${d}`, point: t.p.name });
+    res.endFittings.push({ name: `${vf ? 'Водорозетка (настенный уголок)' : 'Муфта комбинированная (выход из стены)'} Ø${d}`, point: t.p.name, strand });
+    res.endFittings.push({ name: `Фитинг подключения к коллектору (евроконус) Ø${d}`, point: t.p.name, strand, cone: d });
     res.branches.push({ strand, point: t.p, collector: c.p, nodes, edges, len: total + vc + vf });
   }
   for (const c of cols) {
     const n = outlets.get(c.p.id).length;
-    res.endFittings.push({ name: `Коллектор ${SYSTEMS[sys].label} на ${n} ${n % 10 === 1 && n % 100 !== 11 ? 'выход' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'выхода' : 'выходов'}`, point: c.p.name });
+    res.endFittings.push({ name: `Коллектор ${SYSTEMS[sys].label} на ${n} ${n % 10 === 1 && n % 100 !== 11 ? 'выход' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'выхода' : 'выходов'}`, point: c.p.name, strand: 1 });
   }
   res.collectorOutlets = outlets;
 }
@@ -529,6 +530,7 @@ export function computePlan(project) {
   const systems = {};
   for (const sys of Object.keys(SYSTEMS)) {
     systems[sys] = planSystem(project, graph, sys, edits[sys]);
+    if (sys !== 'sewer') applyMaterial(systems[sys], project.settings);
     warnings.push(...systems[sys].warnings);
   }
   for (const sec of project.sections || []) {
@@ -538,9 +540,37 @@ export function computePlan(project) {
         + 'больше не на трассе — его параметры не применены.');
     }
   }
+  warnings.push(...sizeWarnings(systems));
   const bom = buildBom(project, systems);
   const water = bom.filter((b) => b.sys === 'cold' || b.sys === 'hot');
-  return { graph, systems, warnings, bom, waterPipes: mergePipes(water, stockLength(project.settings, 'cold')), waterFittings: mergeCounts(water.map((b) => b.fittings)) };
+  const waterPipes = mergePipes(water, stockLength(project.settings, 'cold'));
+  // водоснабжение по материалам: у меди и металлопластика свои трубы и фитинги, даже если Ø совпал
+  const waterGroups = [...new Set(water.flatMap((b) => [...b.byMaterial.keys()]))].map((mat) => ({
+    mat, pipes: waterPipes.filter((p) => p.mat === mat), fittings: mergeCounts(water.map((b) => b.byMaterial.get(mat) || [])) }));
+  return { graph, systems, warnings, bom, waterPipes, waterGroups, waterFittings: mergeCounts(water.map((b) => b.fittings)) };
+}
+
+/** Материал труб системы и названия фитингов под него. */
+function applyMaterial(res, settings) {
+  res.material = settings.waterMaterial;
+  res.branchMaterial = settings.branchMaterial;
+  for (const f of [...res.fittings, ...res.endFittings]) {
+    const mat = f.strand ? res.branchMaterial : res.material;
+    f.name = fittingName(mat, f.name);
+    if (f.reducers) f.reducers = f.reducers.map((r) => fittingName(mat, r));
+  }
+}
+
+/** Диаметры, которых нет в сортаменте выбранного материала. */
+function sizeWarnings(systems) {
+  const odd = new Map();
+  for (const r of [systems.cold, systems.hot]) {
+    for (const x of [...r.runs, ...r.verticals]) {
+      const mat = x.strand ? r.branchMaterial : r.material;
+      if (!sizesOf(mat).includes(+x.d)) odd.set(`${mat}|${x.d}`, `Ø${x.d} не выпускается для типа «${material(mat).title}»: есть ${sizesOf(mat).map((d) => `Ø${d}`).join(', ')}.`);
+    }
+  }
+  return [...odd.values()];
 }
 
 function countBy(items) {
@@ -591,9 +621,9 @@ export const stockLength = (settings, sys) => +(sys === 'sewer' ? settings.sewer
 export function mergePipes(entries, stock = 0) {
   const byD = new Map();
   for (const p of entries.flatMap((b) => b.pipes)) {
-    const m = byD.get(p.d) || { d: p.d, horiz: 0, vert: 0, total: 0, withReserve: 0, cuts: [] };
+    const k = `${p.mat || ''}|${p.d}`, m = byD.get(k) || { d: p.d, mat: p.mat, horiz: 0, vert: 0, total: 0, withReserve: 0, cuts: [] };
     m.horiz += p.horiz; m.vert += p.vert; m.total += p.total; m.withReserve += p.withReserve; m.cuts.push(...p.cuts);
-    byD.set(p.d, m);
+    byD.set(k, m);
   }
   return [...byD.values()].sort((a, b) => b.d - a.d)
     .map((m) => ({ ...m, cuts: m.cuts.sort((a, b) => b - a), cutting: cutPlan(m.cuts, stock) }));
@@ -603,28 +633,33 @@ export function buildBom(project, systems) {
   const reserve = 1 + (+project.settings.reservePercent || 0) / 100;
   return Object.values(systems).filter((r) => r.nodes.size).map((r) => {
     const byD = new Map();
-    const get = (d) => {
-      if (!byD.has(d)) byD.set(d, { d, horiz: 0, vert: 0, cuts: [] });
-      return byD.get(d);
+    const matOf = (x) => (r.sys === 'sewer' ? undefined : x.strand ? r.branchMaterial : r.material);
+    const get = (x) => {
+      const mat = matOf(x), k = `${mat || ''}|${x.d}`;
+      if (!byD.has(k)) byD.set(k, { d: x.d, mat, horiz: 0, vert: 0, cuts: [] });
+      return byD.get(k);
     };
-    for (const run of r.runs) { const p = get(run.d); p.horiz += run.len; p.cuts.push(Math.round(run.len)); }
-    for (const v of r.verticals) { const p = get(v.d); p.vert += v.len; p.cuts.push(Math.round(v.len)); }
+    for (const run of r.runs) { const p = get(run); p.horiz += run.len; p.cuts.push(Math.round(run.len)); }
+    for (const v of r.verticals) { const p = get(v); p.vert += v.len; p.cuts.push(Math.round(v.len)); }
     const stock = stockLength(project.settings, r.sys);
     const pipes = [...byD.values()].sort((a, b) => b.d - a.d).map((p) => ({
       ...p, total: p.horiz + p.vert, withReserve: (p.horiz + p.vert) * reserve, cuts: p.cuts.sort((a, b) => b - a),
       cutting: cutPlan(p.cuts, stock),
     }));
     // отрезки длиннее трубы стыкуются из нескольких — на каждый стык соединительная муфта
-    const joints = pipes.flatMap((p) => Array(p.cutting?.joints || 0).fill(`Муфта соединительная (стык труб) Ø${p.d}`));
-    return {
-      sys: r.sys,
-      diameter: r.diameter,
-      pipes,
-      fittings: countBy([
-        ...r.fittings.flatMap((f) => [...Array(f.qty || 1).fill(f.name), ...f.reducers, ...(f.extras || [])]),
-        ...r.endFittings.map((f) => f.name),
-        ...joints,
-      ]),
-    };
+    const items = [
+      ...r.fittings.flatMap((f) => [...Array(f.qty || 1).fill(f.name), ...f.reducers, ...(f.extras || [])].map((name) => ({ name, mat: matOf(f) }))),
+      ...r.endFittings.map((f) => ({ name: f.name, mat: matOf(f) })),
+      ...pipes.flatMap((p) => Array(p.cutting?.joints || 0).fill({ name: fittingName(p.mat, `Муфта соединительная (стык труб) Ø${p.d}`), mat: p.mat })),
+    ];
+    // PEX: надвижная гильза покупается отдельно — на каждый конец отрезка, кроме концов в евроконусе
+    for (const p of pipes.filter((x) => x.mat === 'pex')) {
+      const cones = r.endFittings.filter((f) => f.cone === p.d && matOf(f) === 'pex').length;
+      const n = 2 * (p.cuts.length + (p.cutting?.joints || 0)) - cones;
+      items.push(...Array(Math.max(0, n)).fill({ name: `Гильза надвижная Ø${p.d}`, mat: 'pex' }));
+    }
+    const byMaterial = new Map();
+    for (const mat of new Set([...pipes, ...items].map((x) => x.mat))) byMaterial.set(mat, countBy(items.filter((x) => x.mat === mat).map((x) => x.name)));
+    return { sys: r.sys, diameter: r.diameter, pipes, fittings: countBy(items.map((x) => x.name)), byMaterial };
   });
 }

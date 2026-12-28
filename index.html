@@ -83,8 +83,11 @@
       <details open>
         <summary>Параметры труб</summary>
         <div class="panel form" id="settings">
-          <label>Ø водоснабжения, мм <input type="number" data-key="waterDiameter" min="10" step="1"></label>
-          <label title="Отдельные трубы от коллектора к приборам">Ø подводки от коллектора, мм <input type="number" data-key="branchDiameter" min="10" step="1"></label>
+          <label title="При смене типа диаметры подбираются по внутреннему сечению">Трубы водоснабжения <select data-key="waterMaterial"></select></label>
+          <label>Ø водоснабжения, мм <input type="number" data-key="waterDiameter" min="10" step="1" list="sizesWater"></label>
+          <label title="Отдельные трубы от коллектора к приборам">Подводки от коллектора <select data-key="branchMaterial"></select></label>
+          <label title="Отдельные трубы от коллектора к приборам">Ø подводки от коллектора, мм <input type="number" data-key="branchDiameter" min="10" step="1" list="sizesBranch"></label>
+          <datalist id="sizesWater"></datalist><datalist id="sizesBranch"></datalist>
           <label>Ø канализации, мм <input type="number" data-key="sewerDiameter" min="32" step="1"></label>
           <label>Высота трассы ХВС, мм <input type="number" data-key="waterRouteHeight" step="10"></label>
           <label>Высота трассы ГВС, мм <input type="number" data-key="hotRouteHeight" step="10"></label>
