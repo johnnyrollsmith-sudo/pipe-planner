@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { computePlan, classifyNode, sizeFitting } from '../js/planner.js';
-import { demoProject, newProject, makeSource, makeFixture, makeOutlet } from '../js/model.js';
+import { newProject, makeSource, makeFixture, makeOutlet } from '../js/model.js';
+import { demoProject } from './demo.js';
 
 globalThis.structuredClone ??= (o) => JSON.parse(JSON.stringify(o));
 
@@ -16,6 +17,9 @@ const X = { x: 1, y: 0, z: 0 }, NX = { x: -1, y: 0, z: 0 }, Y = { x: 0, y: 1, z:
 test('классификация узлов', () => {
   assert.equal(classifyNode([X, NX], false), null);
   assert.equal(classifyNode([X, Y], false).name, 'Уголок 90°');
+  assert.deepEqual([classifyNode([X, Y], true).name, classifyNode([X, Y], true).qty], ['Отвод 45°', 2]); // горизонтальный поворот канализации
+  assert.equal(classifyNode([X, Z], true).qty, 2);                                     // с вертикали на горизонталь
+  assert.equal(classifyNode([X, { x: 0, y: 0, z: -1 }], true).name, 'Отвод 87°');      // с горизонтали вниз
   assert.equal(classifyNode([X, NX, Y], false).kind, 'tee');
   assert.equal(classifyNode([X, NX, Z], true).name, 'Тройник 45° (косой)');
   assert.equal(classifyNode([X, NX, Y], true).name, 'Тройник 87°');            // горизонтальное ответвление
@@ -324,11 +328,12 @@ test('канализация: вертикаль → горизонталь дв
   assert.equal(end.name, 'Отвод 45° Ø50');
   assert.equal(end.qty, 2);
   const names = Object.fromEntries(plan.bom.find((b) => b.sys === 'sewer').fittings);
-  assert.equal(names['Отвод 45° Ø50'], 2);                       // в узле: 2 × 45°
-  assert.equal(names['Отвод 45° выхода к прибору Ø50'], 2);      // наверху подъёма: 2 × 45°
-  // единственный 87° — горизонтальный поворот у стояка (выпуск смотрит из стены, труба идёт вдоль неё)
-  assert.equal(names['Отвод 87° Ø50'], 1);
-  assert.equal(sewer.fittings.find((f) => f.name === 'Отвод 87° Ø50').x, 0);
+  assert.equal(names['Отвод 45° Ø50'], 4);                       // 2 × 45° под прибором и 2 × 45° у стояка (горизонтальный поворот)
+  assert.equal(names['Отвод 87° выхода к прибору Ø50'], 1);      // наверху подъёма, с горизонтали вниз: один 87°
+  assert.ok(!Object.keys(names).some((n) => n.startsWith('Отвод 87° Ø')));
+  const turn = sewer.fittings.find((f) => f.x === 0);
+  assert.deepEqual([turn.name, turn.qty], ['Отвод 45° Ø50', 2]);
+  assert.match(turn.note, /горизонтальный поворот/);
   assert.equal(plan.systems.cold.fittings.find((f) => f.x === 2000).name, 'Уголок 90° Ø20');
 });
 
@@ -345,7 +350,7 @@ test('канализация: вертикальный подвод в сере�
   assert.deepEqual(tees[0].extras, ['Отвод 45° Ø110']);           // отвод — по диаметру подвода унитаза
   const names = Object.fromEntries(plan.bom.find((b) => b.sys === 'sewer').fittings);
   assert.equal(names['Тройник 45° (косой) Ø110'], 1);
-  assert.equal(names['Отвод 45° Ø110'], 1);
+  assert.equal(names['Отвод 45° Ø110'], 3);                       // 1 к косому тройнику + 2 на повороте у стояка
   assert.equal(names['Переход 110→50'], 1);
   assert.ok(!Object.keys(names).some((n) => n.startsWith('Тройник 87°')));
 });
@@ -494,4 +499,16 @@ test('раскрой труб: хлысты 2500, длинные отрезки 
   // стыки длинных отрезков попали в фитинги
   const j = plan.waterFittings.find(([n]) => n === 'Муфта соединительная (стык труб) Ø20');
   assert.equal(j?.[1], w.cutting.joints);
+});
+
+test('пример: всё подключено, размеры комнат как на обмере, трубы в модели не пересекаются', async () => {
+  const { demoProject: example } = await import('../js/model.js');
+  const { buildScene } = await import('../js/scene3d.js');
+  const p = example(), plan = computePlan(p);
+  assert.deepEqual(plan.warnings, []);
+  assert.equal(plan.systems.cold.connections.filter((c) => c.point.type === 'fixture').length, 6);
+  assert.deepEqual(buildScene(p, plan).issues.filter((t) => !/подъём слива/.test(t)), []);
+  for (const c of plan.systems.sewer.connections) assert.ok(c.point.type === 'outlet' || c.h >= c.hp, `${c.point.name}: слив ниже трубы`);
+  const [left, , kitchen, middle, right] = p.walls;
+  assert.deepEqual([right.x1 - left.x1 - 100, middle.y1 - kitchen.y1 - 100, p.walls[1].y1 - middle.y1 - 100], [2080, 1800, 1450]);
 });

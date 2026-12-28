@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { computePlan } from '../js/planner.js';
-import { demoProject, makeCollector } from '../js/model.js';
-import { buildScene } from '../js/scene3d.js';
+import { makeCollector } from '../js/model.js';
+import { demoProject } from './demo.js';
+import { buildScene, clashes } from '../js/scene3d.js';
 import { MATERIALS, convertDiameter } from '../js/materials.js';
 import { deepSystems } from '../js/inwall.js';
 
@@ -44,4 +45,38 @@ test('в стене: гильз нет, на каждый выход из глу
 
 test('тонкая стена — замечание', () => {
   assert.ok(scene((p) => { p.walls[4].thickness = 60; }).s.issues.some((t) => t.startsWith('стена 5 (60 мм)')));
+});
+
+// коллекторы ХВС и ГВС рядом на одной стене, вводы вплотную к ним
+const neighbours = (mat, cold = 1610, hot = 1760) => scene((p) => {
+  Object.assign(p.settings, { waterMaterial: mat, waterDiameter: convertDiameter(20, 'ppr', mat), branchMaterial: mat, branchDiameter: convertDiameter(16, 'mlcp', mat) });
+  const [c, h] = p.points.filter((q) => q.type === 'source');
+  Object.assign(c, { x: 0, y: cold, nx: 1, ny: 0 });
+  Object.assign(h, { x: 0, y: hot + 10, nx: 1, ny: 0 });
+  p.points.push(makeCollector('cold', 0, cold, 1, 0, 500), makeCollector('hot', 0, hot, 1, 0, 560));
+});
+
+test('в стене: у соседних коллекторов трубы не проходят друг сквозь друга', () => {
+  for (const m of Object.keys(MATERIALS)) for (const at of [[1610, 1760], [1760, 1610]]) {
+    const { s } = neighbours(m, ...at);
+    assert.deepEqual(s.issues.filter((t) => /пересекаются|накладывается|не помещается/.test(t)), [], `${m} ${at}`);
+  }
+});
+
+test('в стене: опуски от коллектора — в ближнем слое, горизонтали — в дальнем; гребёнки не накладываются', () => {
+  const { s } = neighbours('copper');
+  const pipes = water(s).flatMap((x) => x.bodies).filter((b) => /^Труба/.test(b.name)).map((b) => b.add[0]);
+  const drops = pipes.filter((q) => Math.abs(q.a.z - q.b.z) > 50 && q.a.x < 100), runs = pipes.filter((q) => Math.abs(q.a.y - q.b.y) > 100 && q.a.x < 100);
+  assert.ok(drops.length > 8 && runs.length > 8);
+  assert.ok(Math.min(...drops.map((q) => q.a.x)) - Math.max(...runs.map((q) => q.a.x)) > 16); // зазор больше Ø15
+  const span = (n) => { const a = water(s).flatMap((x) => x.bodies).find((b) => b.name.startsWith(n)).add[0]; return [a.a.y, a.b.y].sort((x, y) => x - y); };
+  assert.ok(span('Коллектор ГВС')[1] < span('Коллектор ХВС')[0]);
+});
+
+test('пересечение труб разных ниток — замечание', () => {
+  const p = (x, y, z) => ({ x, y, z });
+  const a = { a: p(0, 0, 0), b: p(1000, 0, 0), d: 20, group: 'cold|0', label: 'ХВС' }, b = { a: p(500, -500, 0), b: p(500, 500, 0), d: 20, group: 'hot|0', label: 'ГВС' };
+  assert.deepEqual(clashes([a, b]), ['пересекаются трубы: ХВС и ГВС']);
+  assert.deepEqual(clashes([a, { ...b, a: a.b, b: p(1000, 500, 0), group: 'cold|0' }]), []); // сходятся в фитинге
+  assert.deepEqual(clashes([a, { ...b, a: p(500, -500, 25), b: p(500, 500, 25) }]), []);
 });

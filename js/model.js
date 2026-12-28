@@ -113,23 +113,29 @@ export function makeOutlet(x, y, nx, ny, height = 100) {
   return { id: uid('p'), type: 'outlet', name: 'Стояк канализации', height, x, y, nx, ny };
 }
 
-/** Демо: санузел + кухня, стояки в углу санузла. */
+/**
+ * Пример по реальному обмеру: ванная 208 × 180, туалет 208 × 145 и кухня у общей левой стены.
+ * Стены 100 мм; ноль — пересечение осей левой стены и перегородки кухни, Y вниз. Дверные проёмы — разрывы стен.
+ */
 export function demoProject() {
   const p = newProject();
-  const W = (x1, y1, x2, y2, t = 120) => p.walls.push({ id: uid('w'), x1, y1, x2, y2, thickness: t, allowPipes: true });
-  W(0, 0, 6000, 0, 200); W(6000, 0, 6000, 4000, 200); W(6000, 4000, 0, 4000, 200); W(0, 4000, 0, 0, 200);
-  W(2000, 0, 2000, 2500); W(0, 2500, 2000, 2500);
-  W(3500, 0, 3500, 2000);
+  const W = (x1, y1, x2, y2) => p.walls.push({ id: uid('w'), x1, y1, x2, y2, thickness: 100, allowPipes: true });
+  W(0, -2900, 0, 3450); W(0, 3450, 2470, 3450);                              // наружные: левая и нижняя
+  W(0, 0, 2180, 0); W(0, 1900, 2180, 1900);                                  // кухня | ванная | туалет
+  W(2180, 0, 2180, 720); W(2180, 1420, 2180, 2240); W(2180, 2940, 2180, 3450); // правая, с двумя дверями по 700
   const S = (pt) => p.points.push(pt);
-  S(makeSource('cold', 300, 0, 0, 1));
-  S(makeSource('hot', 650, 0, 0, 1, p.settings.hotRouteHeight));
-  S(makeOutlet(1000, 0, 0, 1, 100));
-  const F = (k, x, y, nx, ny) => S(makeFixture(k, x, y, nx, ny));
-  F('toilet', 0, 1200, 1, 0);
-  F('washbasin', 2000, 800, -1, 0);
-  F('washer', 2000, 1800, -1, 0);
-  F('bath', 1000, 2500, 0, -1);
-  F('kitchen_sink', 5000, 0, 0, 1);
-  F('dishwasher', 5600, 0, 0, 1);
+  S(makeSource('hot', 1650, 3450, 0, -1, p.settings.hotRouteHeight));
+  S(makeSource('cold', 1760, 3450, 0, -1));
+  S(makeOutlet(2030, 3450, 0, -1, 60)); // в правом углу туалета у нижней стены; ниже 60 мм Ø110 ляжет в пол
+  const F = (k, x, y, nx, ny, name) => S({ ...makeFixture(k, x, y, nx, ny), ...(name && { name }) });
+  F('toilet', 0, 2690, 1, 0);
+  p.points.at(-1).drainHeight = 220; // подвесной, на инсталляции
+  F('washbasin', 1200, 3450, 0, -1, 'Раковина в туалете');
+  F('bath', 0, 1500, 1, 0);
+  p.points.at(-1).drainHeight = 160; // до стояка далеко: из-за уклона труба здесь уже на 155 мм
+  F('washbasin', 1130, 1900, 0, -1, 'Раковина в ванной');
+  F('washer', 1780, 0, 0, 1);
+  F('kitchen_sink', 0, -830, 1, 0);
+  p.settings.wallThickness = 100;
   return p;
 }

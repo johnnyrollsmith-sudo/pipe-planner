@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { convertDiameter, fittingName, MATERIALS } from '../js/materials.js';
 import { computePlan } from '../js/planner.js';
-import { demoProject, normalizeProject, makeCollector } from '../js/model.js';
+import { normalizeProject, makeCollector } from '../js/model.js';
+import { demoProject } from './demo.js';
 import { buildScene } from '../js/scene3d.js';
 import { joint } from '../js/fittings3d.js';
 

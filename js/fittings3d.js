@@ -120,8 +120,8 @@ function sewerJoint(p, arms, sc, name) {
         ...arms.flatMap((q, i) => (q.up ? socket(p, q.dir, z[i], l1(q.d), q.d) : [cone(p, q.dir, z[i] - 1, z[i] + l1(q.d), q.d / 2 - 0.3)]))] }] };
     }
     const down = arms.find((q) => !q.up), up = arms.find((q) => q !== down);
-    // с вертикали на горизонталь (и к прибору наверху подъёма) — два отвода по 45°
-    if (down && ((vert(a) && horiz(b)) || (vert(b) && horiz(a))) && Math.abs(c) < 0.15) {
+    // с вертикали на горизонталь и горизонтальный поворот — два отвода по 45°; с горизонтали вниз — один 87°
+    if (down && Math.abs(c) < 0.15 && !vert(down)) {
       const [z1, z2] = b45(max), k = (z1 + l1(max) + z2) * S;
       const p1 = add(p, down.dir, k), p2 = add(p, up.dir, k), diag = norm(add(p2, p1, -1));
       const one = (at, out, link, upArm) => htBody(at, [out, link].map((q, i) => ({ ...q, d: max, z: (i === 0) === upArm ? z2 : z1, up: (i === 0) === upArm })),
@@ -158,8 +158,8 @@ function sewerJoint(p, arms, sc, name) {
 
 /** Сколько места по высоте занимают фитинги подъёма Ø d; main — Ø магистрали, если внизу тройник (0 — отвод). */
 export function riserSpace(main, d) {
-  const { b45: [z1, z2], l1 } = htSize(d), pair = (z1 + l1 + z2) * Math.SQRT1_2;
-  return (main ? (tee45(main, d)[1] + l1 + z1) * Math.SQRT1_2 : pair) + z2 + l1 + z1 + pair;
+  const { b45: [z1, z2], b87, l1 } = htSize(d);
+  return ((main ? tee45(main, d)[1] : z2) + l1 + z1) * Math.SQRT1_2 + z2 + l1 + b87[0]; // внизу 2 × 45°, наверху 87°
 }
 
 // ---------- водопровод ----------

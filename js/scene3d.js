@@ -129,7 +129,7 @@ export function shiftAlong(segs, base, u, s, moved = new Map()) {
   return S;
 }
 
-/** Наименьший подъём канализации: внизу косой тройник с отводом 45° или пара отводов 45°, наверху пара отводов. */
+/** Наименьший подъём канализации: внизу косой тройник с отводом 45° или пара отводов 45°, наверху отвод 87°. */
 function riserMin(segs, base, d) {
   const ends = segs.filter((q) => key3(q.a) === key3(base) || key3(q.b) === key3(base));
   return riserSpace(ends.length > 1 ? Math.max(...ends.map((q) => q.d)) : 0, d);
@@ -140,7 +140,7 @@ function plainName(sewer, arms) {
   const d = Math.max(...arms.map((a) => a.d));
   if (arms.length > 2) return `Тройник Ø${d}`;
   const turn = arms.length === 2 ? 180 - Math.acos(Math.max(-1, Math.min(1, dot3(arms[0].dir, arms[1].dir)))) * 180 / Math.PI : 0;
-  return `${sewer ? 'Отвод' : 'Уголок'} ${Math.abs(turn - 90) < 2 ? (sewer ? 87 : 90) : Math.round(turn)}° Ø${d}`;
+  return `${sewer ? 'Отвод' : 'Уголок'} ${Math.abs(turn - 90) < 2 ? (sewer ? (arms.some((a) => !a.up && a.dir.z < -0.99) ? 87 : '2×45') : 90) : Math.round(turn)}° Ø${d}`;
 }
 
 const CAP = /^Заглушка/;
@@ -177,7 +177,68 @@ function strandHeights(project, plan) {
   return out;
 }
 
-function systemShapes(project, plan, r, lane, height, strandZ) {
+/**
+ * Куда смотрит каждый коллектор и на сколько сдвинут вдоль стены от своей точки: id → { u, shift }.
+ * Гребёнка — в сторону, противоположную подаче. Соседние на одной стене не должны накладываться:
+ * опуски одного прошли бы сквозь другой, поэтому дальний по ходу отодвигаем. nudge — добавочный сдвиг, id → мм.
+ */
+function placeCollectors(plan, nudge = new Map()) {
+  const items = [], out = new Map();
+  for (const r of [plan.systems.cold, plan.systems.hot]) {
+    const pos = (id) => flip(sidePoint(plan.graph, id, 0), 0);
+    for (const c of r.connections) {
+      if (c.point.type !== 'collector' || items.some((i) => i.id === c.point.id)) continue;
+      const n = { x: c.point.nx, y: -c.point.ny, z: 0 }, P = pos(c.node);
+      let u = { x: -n.y, y: n.x, z: 0 };
+      const feed = [...r.edges].map((id) => plan.graph.edges.get(id)).filter((e) => e.a === c.node || e.b === c.node)
+        .map((e) => pos(e.a === c.node ? e.b : e.a)).filter((q) => len3(P, q) > 1);
+      if (feed.some((q) => dot3(dir3(P, q), u) > 0.5)) u = { x: n.y, y: -n.x, z: 0 };
+      // ввод вплотную к коллектору: отступаем, чтобы его фитинг и подъём не заняли одно место
+      const source = r.connections.some((q) => q.point.type === 'source' && len3(pos(q.node), P) < 100);
+      const count = r.connections.filter((q) => q.strand && q.point.id === c.point.id).length;
+      items.push({ id: c.point.id, n, u, P, size: MANIFOLD.start + Math.max(1, count) * MANIFOLD.pitch + 15, shift: (r.inWall && source ? 80 : 0) + (nudge.get(c.point.id) || 0) });
+    }
+  }
+  const GAP = 30, done = [];
+  for (const it of items.sort((a, b) => dot3(a.P, a.u) - dot3(b.P, b.u))) {
+    for (let again = true; again;) {
+      again = false;
+      for (const o of done) {
+        if (dot3(o.n, it.n) < 0.99 || Math.abs(dot3(add(o.P, it.P, -1), it.n)) > 1) continue; // другая стена
+        const along = (q, s) => dot3(add(add(q.P, q.u, q.shift + s), it.P, -1), it.u);
+        const [lo, hi] = [along(o, -20), along(o, o.size)].sort((a, b) => a - b);
+        if (it.shift - 20 < hi + GAP && it.shift + it.size > lo - GAP) { it.shift = hi + GAP + 21; again = true; }
+      }
+    }
+    done.push(it);
+    out.set(it.id, { u: it.u, shift: it.shift });
+  }
+  return out;
+}
+
+/** Расстояние между отрезками a и b. */
+function segDist(a, b) {
+  const sub = (p, q) => add(p, q, -1), d1 = sub(a.b, a.a), d2 = sub(b.b, b.a), w = sub(a.a, b.a);
+  const A = dot3(d1, d1), E = dot3(d2, d2), F = dot3(d2, w), C = dot3(d1, w), B = dot3(d1, d2), den = A * E - B * B;
+  const lim = (x) => Math.max(0, Math.min(1, x));
+  let s = den > 1e-6 * A * E ? lim((B * F - C * E) / den) : 0, t = (B * s + F) / E;
+  if (t < 0 || t > 1) { t = lim(t); s = lim((B * t - C) / A); }
+  return len3(add(a.a, d1, s), add(b.a, d2, t));
+}
+
+/** Трубы и коллекторы, проходящие друг сквозь друга; clear — какой ещё зазор между ними нужен, мм. */
+export function clashes(axes, clear = -1) {
+  const out = new Set();
+  const joined = (a, b) => [a.a, a.b].some((p) => [b.a, b.b].some((q) => len3(p, q) < 1));
+  axes.forEach((a, i) => axes.slice(i + 1).forEach((b) => {
+    // внутри одной нитки соседние отрезки сходятся в фитинге, а коллектор стоит на своей подаче
+    if (a.group === b.group && (a.sewer || a.manifold || b.manifold || joined(a, b))) return;
+    if (segDist(a, b) < (a.d + b.d) / 2 + clear) out.add(a.label === b.label ? `труба накладывается сама на себя: ${a.label}` : `пересекаются трубы: ${a.label} и ${b.label}`);
+  }));
+  return [...out];
+}
+
+function systemShapes(project, plan, r, lane, height, strandZ, places) {
   const graph = plan.graph, sys = r.sys, sewer = sys === 'sewer';
   const at = (node, h, strand = 0) => flip(sidePoint(graph, node, lane(sys, strand)), (r.inWall && strandZ.get(`${sys}|${strand}`)) || h);
   const issues = [];
@@ -186,7 +247,7 @@ function systemShapes(project, plan, r, lane, height, strandZ) {
     if (!groups.has(strand)) groups.set(strand, { segs: [], open: new Map(), names: new Map(), bends: new Set(), free: new Set(), moved: new Map(), roots: [] });
     return groups.get(strand);
   };
-  const bodies = [];
+  const bodies = [], axes = [];
   // у свободного торца стены труба огибает его под прямыми углами: торец → угол → вдоль стены
   const corner = (node, e, h, strand) => {
     const [f, g] = graph.nodes.get(node).faces;
@@ -229,9 +290,7 @@ function systemShapes(project, plan, r, lane, height, strandZ) {
       const q = segAt(strand), P = at(node, h0, strand);
       return q ? dot3(dir3(P, key3(q.a) === key3(P) ? q.b : q.a), u) : 0;
     };
-    // коллектор — в сторону, противоположную подаче: тогда подводки её не пересекают
-    let u = { x: -n.y, y: n.x, z: 0 };
-    if (heading(0, u) > 0.5) u = { x: n.y, y: -n.x, z: 0 };
+    const { u, shift } = places.get(p.id);
     // выходы по порядку: сначала подводки, идущие назад, затем вперёд — дальние от стены раньше
     // в стене подводки идут друг над другом: тот же порядок, но по удалению от коллектора по высоте
     const rank = (s) => (r.inWall ? Math.abs(strandZ.get(`${sys}|${s}`) - +p.height) : s);
@@ -239,23 +298,26 @@ function systemShapes(project, plan, r, lane, height, strandZ) {
     const order = [...back, ...strands.filter((s) => !back.includes(s)).sort((a, b) => rank(b) - rank(a))];
     // между трассой и коллектором нужно место для поворотов и гаек «евроконус»
     const dz = +p.height - h0, zc = h0 + (dz < 0 ? -1 : 1) * Math.max(Math.abs(dz), 160);
-    const top = { ...base, z: zc }, out = { x: 0, y: 0, z: zc > h0 ? -1 : 1 };
+    // в стене гребёнка и опуски — в ближнем слое, горизонтальные трубы — в дальнем: так они расходятся
+    const start = add(base, u, shift), front = r.inWall ? add(start, n, -lane(sys) - tapDepth(r.material, r.diameter)) : start;
+    const top = { ...front, z: zc }, out = { x: 0, y: 0, z: zc > h0 ? -1 : 1 };
     bodies.push(...manifold(top, u, n, out, order.length, r.inWall ? 24 : lane(sys), p.name));
+    axes.push({ a: add(top, u, MANIFOLD.start), b: add(top, u, MANIFOLD.start + order.length * MANIFOLD.pitch), d: 32, manifold: true, group: `${sys}|0`, label: `«${p.name}»` });
     if (fed) {
       const end = add(top, u, MANIFOLD.start - 20);
-      group(0).segs.push({ a: base, b: top, d: r.diameter }, { a: top, b: end, d: r.diameter });
+      group(0).segs.push({ a: base, b: start, d: r.diameter }, { a: start, b: front, d: r.diameter }, { a: front, b: top, d: r.diameter }, { a: top, b: end, d: r.diameter });
       group(0).free.add(key3(end));
     }
     order.forEach((strand, i) => {
       const g = group(strand), s = MANIFOLD.start + MANIFOLD.half + i * MANIFOLD.pitch, P = at(node, h0, strand);
       const own = segAt(strand);
-      let S = add(P, u, s);
+      const S = add(P, u, shift + s);
       if (own && Math.abs(heading(strand, u)) > 0.99) {
         if (key3(own.a) === key3(P)) own.a = S; else own.b = S;
       } else g.segs.push({ a: P, b: S, d: r.branchDiameter });
-      const foot = { ...add(base, u, s), z: S.z }, end = add({ ...foot, z: zc }, out, MANIFOLD.outlet);
+      const foot = { ...add(front, u, s), z: S.z }, end = add({ ...foot, z: zc }, out, MANIFOLD.outlet);
       g.segs.push({ a: S, b: foot, d: r.branchDiameter }, { a: foot, b: end, d: r.branchDiameter });
-      if (key3(S) !== key3(foot)) g.bends.add(key3(S));
+      if (!r.inWall && key3(S) !== key3(foot)) g.bends.add(key3(S));
       g.free.add(key3(end));
     });
   }
@@ -338,6 +400,8 @@ function systemShapes(project, plan, r, lane, height, strandZ) {
     const mat = strand ? r.branchMaterial : r.material, kind = sewer ? 'sewer' : material(mat).joint;
     const copper = !sewer && mat === 'copper', look = copper ? 'copper' : 'system';
     const segs = mergeStraight(splitOverlaps(g.segs), g.open);
+    const who = strand ? ` к «${r.branches.find((b) => b.strand === strand)?.point.name}»` : '';
+    axes.push(...segs.map((q) => ({ a: q.a, b: q.b, d: q.d, sewer, group: `${sys}|${strand}`, label: `${SYSTEMS[sys].label}${who}` })));
     const pts = pointsOf(segs);
     // направление течения: расстояние от низа стояка
     const level = new Map(g.roots.map((p) => [key3(p), 0]));
@@ -391,7 +455,7 @@ function systemShapes(project, plan, r, lane, height, strandZ) {
     }
     for (const nd of nodes.values()) bodies.push(...nd.bodies);
   }
-  return { bodies, issues };
+  return { bodies, issues, axes };
 }
 
 /** Стены, в толщу которых трубы воды не помещаются: сама стена тонкая или трубы идут с двух её сторон. */
@@ -422,12 +486,29 @@ export function buildScene(project, plan) {
   const height = +project.settings.ceilingHeight > 0 ? +project.settings.ceilingHeight
     : Math.max(1000, Math.ceil((top + 400) / 100) * 100);
   const strandZ = strandHeights(project, plan);
-  const systems = active.map((r) => ({
-    sys: r.sys, name: SYSTEMS[r.sys].title, color: SYSTEMS[r.sys].color, visible: !!project.settings.show[r.sys],
-    ...systemShapes(project, plan, r, lane, height, strandZ),
-  }));
+  const build = (nudge) => {
+    const places = placeCollectors(plan, nudge), axes = [];
+    const systems = active.map((r) => {
+      const { axes: own, ...shapes } = systemShapes(project, plan, r, lane, height, strandZ, places);
+      axes.push(...own);
+      return { sys: r.sys, name: SYSTEMS[r.sys].title, color: SYSTEMS[r.sys].color, visible: !!project.settings.show[r.sys], ...shapes };
+    });
+    // для выбора места нужен зазор и под фитинги, а не только под трубы
+    return { systems, axes, score: clashes(axes, 8).length + systems.reduce((n, x) => n + x.issues.length, 0) };
+  };
+  // выход коллектора может оказаться прямо над подъёмом к прибору: двигаем гребёнку вдоль стены, пока трубы не разойдутся
+  const nudge = new Map(), cols = project.points.filter((p) => p.type === 'collector');
+  let best = build(nudge);
+  const floor = best.systems.filter((x) => x.sys === 'sewer').reduce((n, x) => n + x.issues.length, 0);
+  for (const c of cols) {
+    for (let mm = 10; mm <= 200 && best.score > floor; mm += 10) {
+      const next = build(new Map(nudge).set(c.id, mm));
+      if (next.score < best.score) { best = next; nudge.set(c.id, mm); }
+    }
+  }
+  const { systems, axes } = best;
   const { boxes, posts } = wallShapes(project.walls), thin = thinWalls(project, plan, lane);
   const labels = project.points.map((p) => ({ text: p.name || '', nx: p.nx, ny: -p.ny,
     ...flip({ x: p.x + p.nx * LABEL_OFFSET, y: p.y + p.ny * LABEL_OFFSET }, 0) })).filter((l) => l.text.trim());
-  return { id: project.id, height, walls: boxes, posts, systems, labels, issues: [...new Set([...thin, ...systems.flatMap((s) => s.issues)])] };
+  return { id: project.id, height, walls: boxes, posts, systems, labels, issues: [...new Set([...thin, ...systems.flatMap((s) => s.issues), ...clashes(axes)])] };
 }

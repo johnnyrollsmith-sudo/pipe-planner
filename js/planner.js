@@ -41,14 +41,14 @@ export function classifyNode(dirs, sewer) {
   if (n === 2) {
     const turn = 180 - Math.acos(Math.max(-1, Math.min(1, dot3(dirs[0], dirs[1])))) * 180 / Math.PI;
     if (turn < 2) return null;
-    // канализация: с вертикали на горизонталь — не одним отводом 87°, а двумя по 45°
-    const vert = (v) => Math.abs(v.z) > 0.99, horiz = (v) => Math.abs(v.z) < 0.01;
-    if (sewer && Math.abs(turn - 90) < 2
-      && ((vert(dirs[0]) && horiz(dirs[1])) || (vert(dirs[1]) && horiz(dirs[0])))) {
-      return { kind: 'elbow', name: 'Отвод 45°', qty: 2, note: 'переход с вертикали на горизонталь — 2 отвода по 45°' };
+    // канализация, по направлению стока: с вертикали на горизонталь и горизонтальный поворот — двумя
+    // отводами по 45°, с горизонтали вниз, в вертикаль, — одним отводом 87°
+    if (sewer && Math.abs(turn - 90) < 2 && !dirs.some((v) => v.z < -0.99)) {
+      return { kind: 'elbow', name: 'Отвод 45°', qty: 2, note: dirs.some((v) => v.z > 0.99)
+        ? 'переход с вертикали на горизонталь — 2 отвода по 45°' : 'горизонтальный поворот — 2 отвода по 45°' };
     }
     if (turn > 178) {
-      return { kind: 'uturn', name: sewer ? 'Обход торца стены (2 отвода 87°)' : 'Обход торца стены (2 уголка 90°)' };
+      return { kind: 'uturn', name: sewer ? 'Обход торца стены (4 отвода 45°)' : 'Обход торца стены (2 уголка 90°)' };
     }
     return { kind: 'elbow', name: turnName(sewer, turn) };
   }
@@ -269,11 +269,9 @@ function planTree(project, graph, sys, sources, targets, edits = NO_EDITS) {
     if (t.p.type === 'outlet') endName = 'Подключение к стояку (тройник стояка)';
     else if (t.p.type === 'collector') endName = 'Подключение коллектора к подаче (переходник)';
     else if (t.p.type === 'source') endName = 'Подключение к вводу (муфта комбинированная)';
-    else if (sewer) endName = vertical ? 'Отвод 45° выхода к прибору' : 'Манжета подключения прибора';
+    else if (sewer) endName = vertical ? 'Отвод 87° выхода к прибору' : 'Манжета подключения прибора';
     else endName = vertical ? 'Водорозетка (настенный уголок)' : 'Муфта комбинированная (выход из стены)';
-    // наверху подъёма канализации труба уходит из стены к прибору — тоже двумя отводами по 45°
-    const qty = sewer && vertical && t.role === 'target' ? 2 : 1;
-    for (let i = 0; i < qty; i++) res.endFittings.push({ name: `${endName} Ø${d}`, point: t.p.name });
+    res.endFittings.push({ name: `${endName} Ø${d}`, point: t.p.name });
   }
 
   // Фитинги в узлах
@@ -563,7 +561,7 @@ function applyMaterial(res, settings) {
   }
 }
 
-/** Скрытая прокладка: гильзы не нужны, из дальнего слоя к водорозетке — лишний уголок и отрезок между слоями. */
+/** Скрытая прокладка: гильзы не нужны, из дальнего слоя к водорозетке или коллектору — лишний уголок и отрезок между слоями. */
 function hideInWall(settings, systems) {
   const deep = deepSystems(settings, systems);
   for (const r of [systems.cold, systems.hot]) {
@@ -572,7 +570,7 @@ function hideInWall(settings, systems) {
     for (const f of r.fittings) if (f.kind === 'pass') { f.name = 'Проход в толще стены (без гильзы)'; f.free = true; }
     if (!r.deep) continue;
     for (const c of r.connections) {
-      if (c.point.type !== 'fixture' || !c.vertical) continue;
+      if (!['fixture', 'collector'].includes(c.point.type) || !c.vertical) continue;
       const mat = c.strand ? r.branchMaterial : r.material, len = layerGap(mat, c.d);
       r.endFittings.push({ name: fittingName(mat, `Уголок 90° Ø${c.d}`), point: c.point.name, strand: c.strand });
       r.verticals.push({ name: `${c.point.name}: из глубины стены`, len, d: c.d, strand: c.strand });

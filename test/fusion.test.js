@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { computePlan } from '../js/planner.js';
-import { demoProject, newProject, normalizeProject, makeCollector, makeSource, makeFixture } from '../js/model.js';
+import { newProject, normalizeProject, makeCollector, makeSource, makeFixture } from '../js/model.js';
+import { demoProject } from './demo.js';
 import { buildScene, mergeStraight, splitOverlaps, shiftAlong } from '../js/scene3d.js';
 import { joint, riserSpace } from '../js/fittings3d.js';
 import { buildScript, parseRpc, sendToFusion } from '../fusion/client.js';
@@ -57,11 +58,15 @@ test('канализация: с вертикали на горизонталь 
   const down = { dir: P(-1, 0, 0), d: 50, up: false }, on = { dir: X, d: 50, up: true }, rise = { dir: P(0, 0, 1), d: 50, up: true };
   const pair = joint('sewer', P(0, 0, 0), [down, rise], 1, 'Отвод');
   assert.deepEqual(pair.bodies.map((b) => b.name), ['Отвод 45°', 'Отвод 45°']);
+  const flat = joint('sewer', P(0, 0, 0), [down, { dir: P(0, 1, 0), d: 50, up: true }], 1, 'Отвод');
+  assert.deepEqual(flat.bodies.map((b) => b.name), ['Отвод 45°', 'Отвод 45°']); // и на горизонтальном повороте
+  const top = joint('sewer', P(0, 0, 0), [{ dir: P(0, 0, -1), d: 50, up: false }, on], 1, 'Отвод 87°');
+  assert.deepEqual(top.bodies.map((b) => b.name), ['Отвод 87°']);                 // с горизонтали вниз — один
   const tee = joint('sewer', P(0, 0, 0), [down, on, rise], 1, 'Тройник 45° (косой)');
   assert.deepEqual(tee.bodies.map((b) => b.name), ['Тройник 45° (косой)', 'Отвод 45°']);
   assert.ok(tee.z.every((z) => z + 46 > 0)); // тройник сдвинут вниз по течению, но устья раструбов (l1 = 46) снаружи узла
   // центры отводов — на z1 + l1 + z2 друг от друга: гладкий конец входит в раструб, а не в соседний фитинг
-  assert.equal(Math.round(riserSpace(0, 110)), 239);
+  assert.equal(Math.round(riserSpace(0, 110)), 209);
 });
 
 test('обход торца стены — под прямыми углами, без косых труб', () => {
