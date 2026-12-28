@@ -224,7 +224,9 @@ const twoRooms = (passPenalty) => {
 const kinds = (r) => r.fittings.map((f) => f.kind);
 
 test('стороны стен: прибор за стеной — проход сквозь стену (гильза)', () => {
-  const plan = computePlan(twoRooms(1500));
+  const p = twoRooms(1500);
+  p.settings.waterInWall = false;                                 // открытая прокладка: нужна гильза
+  const plan = computePlan(p);
   const cold = plan.systems.cold;
   assert.equal(kinds(cold).filter((k) => k === 'pass').length, 1);
   assert.ok(cold.fittings.find((f) => f.kind === 'pass').name.startsWith('Гильза'));

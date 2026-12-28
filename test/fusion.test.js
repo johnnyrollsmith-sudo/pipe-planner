@@ -75,6 +75,14 @@ test('обход торца стены — под прямыми углами, �
   for (const q of pipes) assert.equal([q.b.x - q.a.x, q.b.y - q.a.y, q.b.z - q.a.z].filter((v) => Math.abs(v) > 0.01).length, 1);
 });
 
+test('каждый фитинг канализации из плана есть в модели, лишних изломов нет', () => {
+  const p = demoProject(), r = computePlan(p), { bodies } = buildScene(p, r).systems[2];
+  const plan = r.systems.sewer.fittings.filter((f) => f.kind === 'tee').map((f) => f.name).sort();
+  assert.deepEqual(bodies.map((b) => b.name).filter((n) => /^Тройник (45|87)/.test(n)).sort(), plan.filter((n) => bodies.some((b) => b.name === n)));
+  assert.equal(bodies.filter((b) => b.name.startsWith('Тройник 45° (косой)')).length, 3); // раковина, стиральная машина, мойка
+  assert.ok(!bodies.some((b) => /^Отвод [1-9]° /.test(b.name)));
+});
+
 test('низкий подъём унитаза попадает в замечания', () => {
   assert.ok(scene().issues.some((t) => t.includes('Унитаз')));
 });

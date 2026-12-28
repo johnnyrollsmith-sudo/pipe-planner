@@ -25,6 +25,7 @@ export const FIXTURE_PRESETS = {
 
 export const DEFAULT_SETTINGS = {
   waterMaterial: 'ppr',   // тип труб водоснабжения (ключ MATERIALS)
+  waterInWall: true,      // водопровод в толще стены, водорозетки заподлицо; false — открыто по стене
   waterDiameter: 20,      // наружный Ø труб водоснабжения, мм
   sewerDiameter: 50,      // Ø канализационных труб, мм
   waterRouteHeight: 300,  // высота трассы ХВС по стенам, мм

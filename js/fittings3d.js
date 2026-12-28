@@ -264,6 +264,12 @@ function wallPlate(p, arm, n, F, L) {
   ];
 }
 
+const plateReach = (F, d) => Math.max(20, F.plate(d) + 3) + 4;
+/** От оси водорозетки до её торца. */
+export const plateFront = (kind, d) => plateReach(FAMILY[kind], d);
+/** От центра до торца уголка 90°. */
+export const elbowLength = (kind, d) => FAMILY[kind].length(d, [{ dir: { x: 1, y: 0, z: 0 } }, { dir: { x: 0, y: 1, z: 0 } }]);
+
 function waterJoint(p, arms, sc, name, F) {
   const pipes = arms.filter((a) => !a.open), open = arms.find((a) => a.open);
   const max = Math.max(...arms.map((a) => a.d));

@@ -108,7 +108,7 @@ def build_walls(parent, design, scene):
     look = paint(design, WALLS, (200, 205, 212))
     if look:
         occ.appearance = look
-    occ.component.opacity = 0.3
+    occ.component.opacity = 0.2
 
 
 def vec(v):

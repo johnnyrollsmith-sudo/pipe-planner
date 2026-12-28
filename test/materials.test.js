@@ -39,7 +39,7 @@ test('названия фитингов по материалу', () => {
 
 test('медь: длины те же, что у PP-R, фитинги под пайку, предупреждений нет', () => {
   const cu = plan({ waterMaterial: 'copper', waterDiameter: 15 }).r, pp = plan({}).r;
-  const len = (r) => r.waterPipes.reduce((s, p) => s + p.total, 0);
+  const len = (r) => r.waterPipes.reduce((s, p) => s + p.horiz, 0); // отрезки между слоями в стене зависят от фитингов
   assert.equal(len(cu), len(pp));
   assert.deepEqual(cu.waterGroups.map((g) => g.mat), ['copper']);
   assert.ok(cu.waterFittings.every(([n]) => !/комбинированн/i.test(n)));

@@ -4,6 +4,7 @@ import { buildSideGraph, edgeNormal } from './graph.js';
 import { steinerTree } from './router.js';
 import { SYSTEMS, slopeFor } from './model.js';
 import { material, sizesOf, fittingName } from './materials.js';
+import { deepSystems, layerGap } from './inwall.js';
 import { dot3, projectOnSegment } from './geometry.js';
 
 const H_TOL = 10;        // мм: разница высот, которую считаем нулевой
@@ -540,6 +541,7 @@ export function computePlan(project) {
         + 'больше не на трассе — его параметры не применены.');
     }
   }
+  if (project.settings.waterInWall) hideInWall(project.settings, systems);
   warnings.push(...sizeWarnings(systems));
   const bom = buildBom(project, systems);
   const water = bom.filter((b) => b.sys === 'cold' || b.sys === 'hot');
@@ -558,6 +560,24 @@ function applyMaterial(res, settings) {
     const mat = f.strand ? res.branchMaterial : res.material;
     f.name = fittingName(mat, f.name);
     if (f.reducers) f.reducers = f.reducers.map((r) => fittingName(mat, r));
+  }
+}
+
+/** Скрытая прокладка: гильзы не нужны, из дальнего слоя к водорозетке — лишний уголок и отрезок между слоями. */
+function hideInWall(settings, systems) {
+  const deep = deepSystems(settings, systems);
+  for (const r of [systems.cold, systems.hot]) {
+    r.inWall = true;
+    r.deep = deep.has(r.sys);
+    for (const f of r.fittings) if (f.kind === 'pass') { f.name = 'Проход в толще стены (без гильзы)'; f.free = true; }
+    if (!r.deep) continue;
+    for (const c of r.connections) {
+      if (c.point.type !== 'fixture' || !c.vertical) continue;
+      const mat = c.strand ? r.branchMaterial : r.material, len = layerGap(mat, c.d);
+      r.endFittings.push({ name: fittingName(mat, `Уголок 90° Ø${c.d}`), point: c.point.name, strand: c.strand });
+      r.verticals.push({ name: `${c.point.name}: из глубины стены`, len, d: c.d, strand: c.strand });
+      r.vertLen += len;
+    }
   }
 }
 
@@ -648,7 +668,7 @@ export function buildBom(project, systems) {
     }));
     // отрезки длиннее трубы стыкуются из нескольких — на каждый стык соединительная муфта
     const items = [
-      ...r.fittings.flatMap((f) => [...Array(f.qty || 1).fill(f.name), ...f.reducers, ...(f.extras || [])].map((name) => ({ name, mat: matOf(f) }))),
+      ...r.fittings.filter((f) => !f.free).flatMap((f) => [...Array(f.qty || 1).fill(f.name), ...f.reducers, ...(f.extras || [])].map((name) => ({ name, mat: matOf(f) }))),
       ...r.endFittings.map((f) => ({ name: f.name, mat: matOf(f) })),
       ...pipes.flatMap((p) => Array(p.cutting?.joints || 0).fill({ name: fittingName(p.mat, `Муфта соединительная (стык труб) Ø${p.d}`), mat: p.mat })),
     ];
